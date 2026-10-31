@@ -31,733 +31,431 @@
 //	OTHER DEALINGS IN THE SOFTWARE.
 // ------------------------------------------------------- //
 
+
 /// @file ATH_PCAPhase0.ipf
-/// @brief Phase 0 checks of the Igor behaviour a PCA and clustering module would rely on.
+/// @brief Test the proposed PCA and clustering on the real stack in the top graph.
 ///
-/// Standalone: needs no other Athina file and is not loaded by the launcher.
-/// Everything runs on synthetic data in free data folders, so experiment data is
-/// not touched. Open this file as a procedure window, compile, then run:
+/// Experimental and not loaded by the launcher; needs Athina. The source wave is only
+/// read and results go to a new folder beside it. The synthetic checks are in commit f6285d4.
 ///
-///   ATH_PCAPhase0#RunAll()                       // small checks, seconds
-///   ATH_PCAPhase0#Benchmark(1024, 1024, 200, 10) // timings; needs a few GB of memory
-///   ATH_PCAPhase0#KMeansConvergence(512, 512, 100, 5, 5) // KMeans starts, stop and centring; K=5 is the true count
-///
-/// Thread safety is checked at compile time; see the blocks at the end of the file.
+///   ATH_PCAPhase0#RealStackTest()                        // pre-edge: first 10% of layers
+///   ATH_PCAPhase0#RealStackTest(preFirst=0, preLast=9)   // use preLast=nLayers-1 for the mean
+///   ATH_PCAPhase0#RealStackTest(noNorm=1, nKeep=4, nClasses=8)
+///   ATH_PCAPhase0#RealStackTest(nKeep=7, nClasses=14, whiten=1)   // equal weight per component
+///   ATH_PCAPhase0#KnownAnswerTest()                      // synthetic data with known phases and spectra
 
-static Function Report(string checkName, variable passed, string detail)
-	printf "%s  %s: %s\r", SelectString(passed, "FAIL", "PASS"), checkName, detail
-	return !passed
-End
-
-static Function ReportInfo(string checkName, string detail)
-	printf "INFO  %s: %s\r", checkName, detail
-End
-
-/// @brief Report a check that stopped on a runtime error and clear the error.
-static Function ReportAborted(string checkName)
-	string message = GetRTErrMessage()
-	variable errorCode = GetRTError(1)
-	printf "FAIL  %s: stopped with error %d: %s\r", checkName, errorCode, message
-	return 1
-End
-
-/// @function RunAll
-/// @brief Run every small check and print a summary.
-/// @returns The number of failed checks.
-static Function RunAll()
-	DFREF savedDFR = GetDataFolderDFR()
-	variable failed = 0, checkFailed
-
-	printf "\r---- ATH_PCAPhase0 on Igor %s ----\r", StringByKey("IGORFILEVERSION", IgorInfo(3))
-	try
-		checkFailed = CheckEigenOrder(); AbortOnRTE
-		failed += checkFailed
-	catch
-		failed += ReportAborted("CheckEigenOrder")
-	endtry
-	SetDataFolder savedDFR
-	try
-		checkFailed = CheckSlabReshape(); AbortOnRTE
-		failed += checkFailed
-	catch
-		failed += ReportAborted("CheckSlabReshape")
-	endtry
-	SetDataFolder savedDFR
-	try
-		checkFailed = CheckMatrixOpNaNs(); AbortOnRTE
-		failed += checkFailed
-	catch
-		failed += ReportAborted("CheckMatrixOpNaNs")
-	endtry
-	SetDataFolder savedDFR
-	try
-		checkFailed = CheckFreeFolderOutputs(); AbortOnRTE
-		failed += checkFailed
-	catch
-		failed += ReportAborted("CheckFreeFolderOutputs")
-	endtry
-	SetDataFolder savedDFR
-	try
-		checkFailed = CheckKMeans(); AbortOnRTE
-		failed += checkFailed
-	catch
-		failed += ReportAborted("CheckKMeans")
-	endtry
-	MultiThreadingControl setMode=1
-	SetDataFolder savedDFR
-	try
-		checkFailed = CheckScatterRoute(); AbortOnRTE
-		failed += checkFailed
-	catch
-		failed += ReportAborted("CheckScatterRoute")
-	endtry
-	SetDataFolder savedDFR
-	try
-		ReportSystemInfo(); AbortOnRTE
-	catch
-		failed += ReportAborted("ReportSystemInfo")
-	endtry
-	SetDataFolder savedDFR
-
-	printf "---- %d check(s) failed ----\r", failed
-	return failed
-End
-
-/// @brief Which order does MatrixEigenV/SYM return, and do vectors match values?
-static Function CheckEigenOrder()
-	SetDataFolder NewFreeDataFolder()
-	Make/D/N=(3,3) matA = 0
-	matA[0][0] = 2; matA[1][1] = 2; matA[0][1] = 1; matA[1][0] = 1; matA[2][2] = 5 // eigenvalues 1, 3, 5
-
-	MatrixEigenV/SYM/EVEC matA; AbortOnRTE
-	WAVE W_eigenValues, M_eigenVectors
-	variable nFound = V_npnts
-	string detail
-	sprintf detail, "V_npnts=%d, values %g, %g, %g", nFound, W_eigenValues[0], W_eigenValues[1], W_eigenValues[2]
-	ReportInfo("Eigen order", detail + SelectString(W_eigenValues[0] < W_eigenValues[2], ": DESCENDING", ": ASCENDING"))
-
-	variable i, lambda, worst = 0
-	Make/FREE/D/N=3 vec
-	for (i = 0; i < 3; i += 1)
-		vec = M_eigenVectors[p][i]
-		lambda = W_eigenValues[i]
-		MatrixOP/FREE resid = sumSqr(matA x vec - lambda * vec); AbortOnRTE
-		worst = max(worst, sqrt(resid[0]))
-	endfor
-	sprintf detail, "vectors are columns; worst |Av - lambda v| = %g", worst
-	return Report("Eigen pairs", nFound == 3 && worst < 1e-10, detail)
-End
-
-/// @brief Does the slab copy and /E=1 reshape give rows=pixels, cols=energies, source untouched?
-static Function CheckSlabReshape()
-	variable nx = 5, ny = 4, nz = 3, y0 = 1, y1 = 2, z0 = 1, z1 = 2
-	variable nr = nx * (y1 - y0 + 1), nE = z1 - z0 + 1
-	Make/FREE/W/U/N=(nx,ny,nz) src = p + 10 * q + 100 * r
-	variable sumBefore = sum(src), typeBefore = WaveType(src)
-
-	Duplicate/FREE/RMD=[][y0,y1][z0,z1] src, slab; AbortOnRTE
-	variable slabShapeOK = DimSize(slab, 0) == nx && DimSize(slab, 1) == 2 && DimSize(slab, 2) == 2
+/// @brief One y-slab as a double precision matrix: rows are pixels, columns are layers.
+static Function/WAVE RawSlab(WAVE w3d, variable yFirst, variable slabNy)
+	variable yLast = min(yFirst + slabNy, DimSize(w3d, 1)) - 1
+	Duplicate/FREE/RMD=[][yFirst,yLast][] w3d, slab
 	Redimension/D slab
-	Redimension/E=1/N=(nr,nE) slab; AbortOnRTE
-
-	Make/FREE/D/N=(nr,nE) expected = mod(p, nx) + 10 * (y0 + floor(p / nx)) + 100 * (z0 + q)
-	Duplicate/FREE slab, diffs
-	diffs = abs(slab - expected)
-	variable worst = WaveMax(diffs)
-	variable sourceOK = sum(src) == sumBefore && WaveType(src) == typeBefore
-
-	string detail
-	sprintf detail, "slab shape ok=%d, worst element error=%g, source unchanged=%d", slabShapeOK, worst, sourceOK
-	variable failed = Report("Slab reshape", slabShapeOK && worst == 0 && sourceOK, detail)
-
-	// One-row slabs are what a small slab size produces.
-	Duplicate/FREE/RMD=[][2,2][] src, oneRow; AbortOnRTE
-	Redimension/D oneRow
-	Redimension/E=1/N=(nx,nz) oneRow; AbortOnRTE
-	failed += Report("One-row slab", oneRow[3][2] == src[3][2][2] && oneRow[0][1] == src[0][2][1], "element order kept")
-	return failed
+	Redimension/E=1/N=(DimSize(w3d, 0) * (yLast - yFirst + 1),DimSize(w3d, 2)) slab
+	return slab
 End
 
-/// @brief How do the MatrixOP functions planned for pixel weighting treat NaN and zero?
-static Function CheckMatrixOpNaNs()
-	Make/FREE/D/N=(3,2) dataW = p + 10 * q + 1
-	dataW[1][0] = NaN
-	Make/FREE/D weights = {1, 0, 1}
-	string detail
-
-	MatrixOP/FREE scaledRaw = scaleRows(dataW, weights); AbortOnRTE
-	sprintf detail, "scaleRows with weight 0 on NaN gives %g (NaN here means NaNs must be replaced first)", scaledRaw[1][0]
-	ReportInfo("NaN times 0", detail)
-
-	MatrixOP/FREE scaled = scaleRows(replaceNaNs(dataW, 0), weights); AbortOnRTE
-	variable failed = Report("replaceNaNs then scaleRows", numtype(sum(scaled)) == 0 && scaled[1][0] == 0 && scaled[1][1] == 0 && scaled[2][1] == dataW[2][1], "no NaN left, weighted rows zeroed")
-
-	MatrixOP/FREE nanCount = sumRows(numType(dataW)); AbortOnRTE
-	failed += Report("Non-finite pixel test", nanCount[0] == 0 && nanCount[1] != 0 && nanCount[2] == 0, "sumRows(numType()) finds the bad row")
-
-	Make/FREE/D/N=(3,2) withZero = 1
-	withZero[2][1] = 0
-	MatrixOP/FREE zeroCount = sumRows(equal(withZero, 0)); AbortOnRTE
-	failed += Report("Zero pixel test", zeroCount[0] == 0 && zeroCount[2] == 1, "sumRows(equal(,0)) finds the zero row")
-
-	Make/FREE/D/N=(3,2) small = p + q
-	MatrixOP/FREE prodMat = small^t x small; AbortOnRTE
-	failed += Report("X^t x X", DimSize(prodMat, 0) == 2 && DimSize(prodMat, 1) == 2 && prodMat[0][0] == 5 && prodMat[0][1] == 8 && prodMat[1][1] == 14, "energies x energies with the expected values")
-
-	Make/FREE/S/N=(3,2) singleW = p + q
-	MatrixOP/FREE productS = singleW^t x singleW
-	sprintf detail, "MatrixOP product of an SP wave has WaveType %d (2=SP, 4=DP)", WaveType(productS)
-	ReportInfo("Product type", detail)
-	return failed
+static Function/WAVE WeightedSlab(WAVE w3d, WAVE rowW, WAVE colW, variable yFirst, variable slabNy)
+	WAVE slab = RawSlab(w3d, yFirst, slabNy)
+	variable first = DimSize(w3d, 0) * yFirst
+	Duplicate/FREE/R=[first, first + DimSize(slab, 0) - 1] rowW, slabW
+	MatrixOP/FREE weighted = scaleCols(scaleRows(replaceNaNs(slab, 0), slabW), colW)
+	return weighted
 End
 
-/// @brief Do Igor 9 operation outputs stay in a free folder set as current on the main thread?
-static Function CheckFreeFolderOutputs()
-	DFREF savedDFR = GetDataFolderDFR()
-	WAVE/Z classesBefore = savedDFR:M_KMClasses
-	variable existedBefore = WaveExists(classesBefore)
-	variable failed = 0
-
-	DFREF privateDFR = NewFreeDataFolder()
-	SetDataFolder privateDFR
-	Make/D/N=(2,20) pop = (q < 10) ? gnoise(0.1) : 10 + gnoise(0.1)
-	KMeans/NCLS=2/INIT=3/SEED=1/OUT=2 pop; AbortOnRTE
-	WAVE/Z classesPrivate = privateDFR:M_KMClasses
-	WAVE/Z membersPrivate = privateDFR:W_KMMembers
-	variable inPrivate = WaveExists(classesPrivate) && WaveExists(membersPrivate)
-	SetDataFolder savedDFR
-	WAVE/Z classesAfter = savedDFR:M_KMClasses
-	failed += Report("Free folder as current", inPrivate && WaveExists(classesAfter) == existedBefore, "outputs stay in the private folder")
-
-	// An abort between try and catch must still restore the folder.
-	try
-		SetDataFolder NewFreeDataFolder()
-		Abort
-	catch
-		SetDataFolder savedDFR
-	endtry
-	failed += Report("Folder restore on abort", DataFolderRefsEqual(GetDataFolderDFR(), savedDFR), "catch restores the current folder")
-	return failed
-End
-
-static Function/WAVE KMeansLabels(WAVE pop, variable nClasses, variable seed)
-	KMeans/NCLS=(nClasses)/INIT=3/DIST=2/DEAD=2/OUT=2/TER=2/TERN=1/SEED=(seed) pop; AbortOnRTE
-	WAVE W_KMMembers
-	Duplicate/FREE W_KMMembers, labelsOut
-	return labelsOut
-End
-
-/// @brief Check KMeans orientation, seeding, /INW start and /DEAD=1 index compactness.
-static Function CheckKMeans()
-	SetDataFolder NewFreeDataFolder()
-	SetRandomSeed 0.12345
-	variable nMembers = 300, failed = 0, i, nDifferent
-	string detail
-	Make/D/N=(2,300) pop = (p == 0 ? 10 * floor(q / 100) : -5 * floor(q / 100)) + gnoise(0.1)
-
-	WAVE labelsA = KMeansLabels(pop, 3, 1)
-	WAVE firstClasses = M_KMClasses
-	variable classRows = DimSize(firstClasses, 0), classCols = DimSize(firstClasses, 1)
-	variable countSum = 0
-	for (i = 0; i < classCols; i += 1)
-		countSum += firstClasses[classRows - 1][i]
-	endfor
-	sprintf detail, "members in columns: labels=%d, classes %d x %d, last row sums to %d", numpnts(labelsA), classRows, classCols, countSum
-	failed += Report("KMeans orientation", numpnts(labelsA) == nMembers && classRows == 3 && classCols == 3 && countSum == nMembers && WaveMin(labelsA) == 0 && WaveMax(labelsA) == 2, detail)
-
-	// Same seed, threads on and off.
-	WAVE labelsB = KMeansLabels(pop, 3, 1)
-	Duplicate/FREE labelsA, differ
-	differ = labelsA != labelsB
-	failed += Report("KMeans same seed", sum(differ) == 0, "repeat run gives identical labels")
-
-	MultiThreadingControl setMode=0
-	WAVE labelsNoThreads = KMeansLabels(pop, 3, 1)
-	MultiThreadingControl setMode=1
-	differ = labelsA != labelsNoThreads
-	nDifferent = sum(differ)
-	sprintf detail, "%d label(s) differ with automatic threading off", nDifferent
-	failed += Report("KMeans thread independence", nDifferent == 0, detail)
-
-	// Start from known centres; the middle one is far from every member and must die.
-	Make/D/N=(2,4) centres
-	centres[0][0] = 0;   centres[1][0] = 0
-	centres[0][1] = 1e6; centres[1][1] = 1e6
-	centres[0][2] = 10;  centres[1][2] = -5
-	centres[0][3] = 20;  centres[1][3] = -10
-	KMeans/NCLS=4/INIT=2/INW=centres/DIST=2/DEAD=1/OUT=2/TER=2/TERN=1 pop; AbortOnRTE
-	WAVE W_KMMembers
-	WAVE afterClasses = M_KMClasses
-	variable classesLeft = DimSize(afterClasses, 1)
-	sprintf detail, "4 requested, %d left, largest label %g (compact if smaller than the count left)", classesLeft, WaveMax(W_KMMembers)
-	failed += Report("KMeans /DEAD=1 compact", classesLeft == 3 && WaveMax(W_KMMembers) == 2, detail)
-	failed += Report("KMeans /INIT=2 /INW", W_KMMembers[0] != W_KMMembers[150] && W_KMMembers[150] != W_KMMembers[299] && W_KMMembers[0] == W_KMMembers[99], "blobs recovered from the given centres")
-	return failed
-End
-
-/// @brief Accumulate the uncentred scatter matrix over y-slabs.
-/// @param mask Optional 2D wave, non-zero meaning included; pass $"" for none.
-static Function/WAVE BuildScatter(WAVE w3d, variable slabNy, WAVE/Z mask)
-	variable nx = DimSize(w3d, 0), ny = DimSize(w3d, 1), nE = DimSize(w3d, 2)
-	variable yFirst, yLast, nr
-	Make/FREE/D/N=(nE,nE) scatter = 0
-	for (yFirst = 0; yFirst < ny; yFirst += slabNy)
-		yLast = min(yFirst + slabNy - 1, ny - 1)
-		nr = nx * (yLast - yFirst + 1)
-		Duplicate/FREE/RMD=[][yFirst,yLast][] w3d, slab
-		Redimension/D slab
-		Redimension/E=1/N=(nr,nE) slab
-		Make/FREE/D/N=(nr) weights = 1
-		if (WaveExists(mask))
-			weights = mask[mod(p, nx)][yFirst + floor(p / nx)] != 0
-		endif
-		MatrixOP/FREE weighted = scaleRows(replaceNaNs(slab, 0), weights)
+static Function/WAVE Scatter(WAVE w3d, WAVE rowW, WAVE colW, variable slabNy)
+	variable yFirst
+	Make/FREE/D/N=(DimSize(w3d, 2),DimSize(w3d, 2)) total = 0
+	for (yFirst = 0; yFirst < DimSize(w3d, 1); yFirst += slabNy)
+		WAVE weighted = WeightedSlab(w3d, rowW, colW, yFirst, slabNy)
 		MatrixOP/FREE increment = weighted^t x weighted
-		scatter += increment
+		total += increment
 	endfor
-	return scatter
+	return total
 End
 
-/// @brief Eigendecompose in the current data folder and sort by descending eigenvalue.
-/// @returns A wave of two wave references: values, then vectors in columns.
-static Function/WAVE SortedEigen(WAVE scatter)
-	MatrixEigenV/SYM/EVEC scatter
-	WAVE W_eigenValues, M_eigenVectors
-	variable nFound = V_npnts, nE = DimSize(scatter, 0)
-	Duplicate/FREE/R=[0, nFound - 1] W_eigenValues, sortedValues
-	Make/FREE/N=(nFound) order = p
-	Sort/R sortedValues, sortedValues, order
-	Make/FREE/D/N=(nE,nFound) sortedVectors = M_eigenVectors[p][order[q]]
-	Make/FREE/WAVE/N=2 result
-	result[0] = sortedValues
-	result[1] = sortedVectors
-	return result
-End
-
-/// @brief Validate the slab scatter route against MatrixSVD on a phantom with three spectra.
-static Function CheckScatterRoute()
-	SetDataFolder NewFreeDataFolder()
-	SetRandomSeed 0.54321
-	variable nx = 64, ny = 64, nE = 40, failed = 0, i, row
-	string detail
-	Make/FREE/S/N=(nx,ny,nE) src = 100 + 1000 * (p / nx) * Gauss(r, 10, 3) + 1000 * (q / ny) * Gauss(r, 20, 3) + 1000 * (1 - p / nx) * Gauss(r, 30, 3) + gnoise(2)
-
-	WAVE scatter = BuildScatter(src, ny, $"")
-	WAVE slabs7 = BuildScatter(src, 7, $"")
-	WAVE slabs1 = BuildScatter(src, 1, $"")
-	Duplicate/FREE scatter, relDiff
-	relDiff = abs(scatter - slabs7) / WaveMax(scatter)
-	variable worst7 = WaveMax(relDiff)
-	relDiff = abs(scatter - slabs1) / WaveMax(scatter)
-	variable worst1 = WaveMax(relDiff)
-	sprintf detail, "worst relative change: 7 rows per slab %g, 1 row per slab %g", worst7, worst1
-	failed += Report("Slab size invariance", worst7 < 1e-10 && worst1 < 1e-10, detail)
-
-	// A mask must give the same matrix as analysing only the included pixels.
-	Make/FREE/B/U/N=(nx,ny) mask = q < 32
-	WAVE masked = BuildScatter(src, 7, mask)
-	Duplicate/FREE/RMD=[][0,31][] src, half
-	WAVE direct = BuildScatter(half, 32, $"")
-	Duplicate/FREE masked, maskDiff
-	maskDiff = abs(masked - direct) / WaveMax(direct)
-	sprintf detail, "worst relative difference from the cropped stack %g", WaveMax(maskDiff)
-	failed += Report("Zeroed rows act as a mask", WaveMax(maskDiff) < 1e-10, detail)
-
-	WAVE/WAVE eigenPair = SortedEigen(scatter)
-	WAVE sortedValues = eigenPair[0]
-	WAVE sortedVectors = eigenPair[1]
-	variable traceValue = 0
-	for (i = 0; i < nE; i += 1)
-		traceValue += scatter[i][i]
-	endfor
-	sprintf detail, "sum of eigenvalues / trace - 1 = %g", sum(sortedValues) / traceValue - 1
-	failed += Report("Eigenvalues sum to trace", abs(sum(sortedValues) / traceValue - 1) < 1e-10, detail)
-
-	Duplicate/FREE src, flat
-	Redimension/D flat
-	Redimension/E=1/N=(nx * ny,nE) flat
-	MatrixSVD/DACA/U=1/V=1 flat; AbortOnRTE
-	WAVE M_VT, W_W
-	variable cosine, worstCosine = 1, worstValue = 0
-	for (i = 0; i < 4; i += 1)
-		cosine = 0
-		for (row = 0; row < nE; row += 1)
-			cosine += M_VT[i][row] * sortedVectors[row][i]
-		endfor
-		worstCosine = min(worstCosine, abs(cosine))
-		worstValue = max(worstValue, abs(W_W[i]^2 / sortedValues[i] - 1))
-	endfor
-	sprintf detail, "first 4 components: smallest |cos| %.8f, worst eigenvalue ratio error %g", worstCosine, worstValue
-	failed += Report("Agreement with MatrixSVD", worstCosine > 0.9999 && worstValue < 1e-8, detail)
-	return failed
-End
-
-/// @brief Print raw values whose units and contents the docs leave open.
-static Function ReportSystemInfo()
-	string systemInfo = IgorInfo(0)
-	ReportInfo("PHYSMEM (check the units)", StringByKey("PHYSMEM", systemInfo))
-	ReportInfo("USEDPHYSMEM (check the units)", StringByKey("USEDPHYSMEM", systemInfo))
-	ReportInfo("UniqueName for a data folder", UniqueName("stack_PCA", 11, 0))
-	SetDataFolder NewFreeDataFolder()
-	MultiThreadingControl getThresholds
-	WAVE W_MultiThreadingArraySizes
-	string labels = "", thisLabel
-	variable i
-	for (i = 0; i < DimSize(W_MultiThreadingArraySizes, 0); i += 1)
-		thisLabel = GetDimLabel(W_MultiThreadingArraySizes, 0, i)
-		labels += thisLabel + ";"
-	endfor
-	ReportInfo("Automatically multithreaded operations", labels)
-End
-
-static Function ElapsedSeconds(variable timerRef)
-	return StopMSTimer(timerRef) / 1e6
-End
-
-/// @function Benchmark
-/// @brief Time every step of the proposed pipeline on a synthetic unsigned 16-bit stack.
-/// @details Prints elapsed seconds and Igor's used memory. Peak memory inside KMeans is
-/// not visible from here, so watch Activity Monitor during the two KMeans steps.
-/// @param nx,ny,nE Stack size.
-/// @param nKeep Number of components to project and cluster.
-static Function Benchmark(variable nx, variable ny, variable nE, variable nKeep)
-	DFREF savedDFR = GetDataFolderDFR()
-	SetDataFolder NewFreeDataFolder()
-	SetRandomSeed 0.2468
-	variable nPixels = nx * ny, nClasses = max(5, 2 * nKeep), sampleSize = min(100000, nPixels)
-	variable slabNy = max(1, floor(256e6 / (8 * nx * nE)))
-	variable timerRef, yFirst, yLast, nr, firstRow
-
-	printf "\r---- Benchmark %d x %d x %d, keep %d, K=%d, %d row(s) per slab ----\r", nx, ny, nE, nKeep, nClasses, slabNy
-	printf "Used memory at start: %s\r", StringByKey("USEDPHYSMEM", IgorInfo(0))
-
-	timerRef = StartMSTimer
-	Make/W/U/N=(nx,ny,nE) src
-	Multithread src = 1000 + 300 * (p / nx) * Gauss(r, nE / 3, nE / 12) + 300 * (q / ny) * Gauss(r, 2 * nE / 3, nE / 12) + gnoise(20)
-	printf "Make stack: %.2f s\r", ElapsedSeconds(timerRef)
-
-	timerRef = StartMSTimer
-	WAVE scatter = BuildScatter(src, slabNy, $"")
-	printf "Scatter matrix: %.2f s\r", ElapsedSeconds(timerRef)
-
-	timerRef = StartMSTimer
-	WAVE/WAVE eigenPair = SortedEigen(scatter)
-	WAVE sortedVectors = eigenPair[1]
-	Duplicate/FREE/RMD=[][0,nKeep - 1] sortedVectors, kept
-	printf "Eigendecomposition: %.2f s\r", ElapsedSeconds(timerRef)
-
-	timerRef = StartMSTimer
-	Make/FREE/S/N=(nPixels,nKeep) scores
-	for (yFirst = 0; yFirst < ny; yFirst += slabNy)
-		yLast = min(yFirst + slabNy - 1, ny - 1)
-		nr = nx * (yLast - yFirst + 1)
-		firstRow = nx * yFirst
-		Duplicate/FREE/RMD=[][yFirst,yLast][] src, slab
-		Redimension/D slab
-		Redimension/E=1/N=(nr,nE) slab
-		MatrixOP/FREE slabScores = slab x kept
-		scores[firstRow, firstRow + nr - 1][] = slabScores[p - firstRow][q]
-	endfor
-	printf "Projection: %.2f s\r", ElapsedSeconds(timerRef)
-
-	MatrixOP/FREE pop = subtractMean(scores^t, 2)
-	Make/FREE/D/N=(sampleSize) picks = min(floor(abs(enoise(nPixels))), nPixels - 1)
-	Make/D/N=(nKeep,sampleSize) popSample = pop[p][picks[q]]
-
-	timerRef = StartMSTimer
-	KMeans/NCLS=(nClasses)/INIT=3/DIST=2/DEAD=2/OUT=2/TER=2/TERN=1/SEED=1 pop
-	printf "Reference, KMeans /INIT=3 on all %d pixels, TERN=1: %.2f s\r", nPixels, ElapsedSeconds(timerRef)
-	WAVE fullClasses = M_KMClasses
-	WAVE fullMembers = W_KMMembers
-	Duplicate/FREE fullMembers, fullLabels
-	printf "Reference: WCSS %.7g, classes used %d of %d\r", KMeansWCSS(pop, fullClasses, fullLabels), UsedClasses(fullClasses), nClasses
-
-	timerRef = StartMSTimer
-	WAVE centresRandom = FitOnSample(popSample, nClasses, 0)
-	printf "Fit on %d sampled pixels, /INIT=3, TERN=1: %.2f s\r", sampleSize, ElapsedSeconds(timerRef)
-	AssignAllPixels("/INIT=3 sample fit, 1 iteration", pop, centresRandom, 1, fullLabels)
-	AssignAllPixels("/INIT=3 sample fit, 2 iterations", pop, centresRandom, 2, fullLabels)
-
-	timerRef = StartMSTimer
-	WAVE centresPlus = FitOnSample(popSample, nClasses, 1)
-	printf "Fit on %d sampled pixels, k-means++, TERN=1: %.2f s\r", sampleSize, ElapsedSeconds(timerRef)
-	AssignAllPixels("k-means++ sample fit, 1 iteration", pop, centresPlus, 1, fullLabels)
-	AssignAllPixels("k-means++ sample fit, 2 iterations", pop, centresPlus, 2, fullLabels)
-
-	printf "Used memory at end: %s\r", StringByKey("USEDPHYSMEM", IgorInfo(0))
-	SetDataFolder savedDFR
-	return 0
-End
-
-/// @brief Count the classes with members; the last row of M_KMClasses holds member counts.
-static Function UsedClasses(WAVE classes)
-	variable classIndex, used = 0
-	for (classIndex = 0; classIndex < DimSize(classes, 1); classIndex += 1)
-		used += classes[DimSize(classes, 0) - 1][classIndex] > 0
-	endfor
-	return used
-End
-
-/// @brief Within-cluster sum of squares of a KMeans result.
-static Function KMeansWCSS(WAVE pop, WAVE classes, WAVE labels)
-	Make/FREE/D/N=(DimSize(pop, 0),DimSize(pop, 1)) residual = pop[p][q] - classes[p][labels[q]]
-	MatrixOP/FREE wcssWave = sumSqr(residual)
-	return wcssWave[0]
-End
-
-/// @brief Run KMeans to TERN=1 on a sample and return its centres, without the member-count row.
-static Function/WAVE FitOnSample(WAVE popSample, variable nClasses, variable usePlusPlus)
-	if (usePlusPlus)
-		WAVE starts = KMeansPlusPlus(popSample, nClasses, 1, DimSize(popSample, 1))
-		KMeans/NCLS=(nClasses)/INIT=2/INW=starts/DIST=2/DEAD=2/OUT=1/TER=2/TERN=1 popSample; AbortOnRTE
-	else
-		KMeans/NCLS=(nClasses)/INIT=3/DIST=2/DEAD=2/OUT=1/TER=2/TERN=1/SEED=1 popSample; AbortOnRTE
-	endif
-	WAVE M_KMClasses
-	Duplicate/FREE/R=[0, DimSize(M_KMClasses, 0) - 2][] M_KMClasses, fittedCentres
-	return fittedCentres
-End
-
-/// @brief Run a fixed number of iterations on all pixels from given centres and print time and quality.
-static Function AssignAllPixels(string runName, WAVE pop, WAVE centres, variable iterations, WAVE referenceLabels)
-	variable timerRef = StartMSTimer
-	KMeans/NCLS=(DimSize(centres, 1))/INIT=2/INW=centres/DIST=2/DEAD=2/OUT=2/TER=1/TERN=(iterations) pop; AbortOnRTE
-	variable seconds = ElapsedSeconds(timerRef)
-	WAVE M_KMClasses, W_KMMembers
-	WAVE crossTab = Contingency(W_KMMembers, referenceLabels, WaveMax(W_KMMembers) + 1, WaveMax(referenceLabels) + 1)
-	printf "%s: %.2f s; WCSS %.7g; classes used %d; ARI with reference %.3f\r", runName, seconds, KMeansWCSS(pop, M_KMClasses, W_KMMembers), UsedClasses(M_KMClasses), AdjustedRand(crossTab)
-End
-
-/// @brief Cross-tabulate two label waves: rows from labelsA, columns from labelsB.
-static Function/WAVE Contingency(WAVE labelsA, WAVE labelsB, variable nA, variable nB)
-	Make/FREE/D/N=(nA,nB) crossTab = 0
-	variable i, nMembers = numpnts(labelsA)
-	for (i = 0; i < nMembers; i += 1)
-		crossTab[labelsA[i]][labelsB[i]] += 1
-	endfor
-	return crossTab
-End
-
-/// @brief Adjusted Rand index of a contingency table: 1 for identical partitions, near 0 for chance.
-static Function AdjustedRand(WAVE crossTab)
-	variable nA = DimSize(crossTab, 0), nB = DimSize(crossTab, 1), i, j, rowSum, colSum
-	variable total = sum(crossTab), sumCells = 0, sumRows = 0, sumCols = 0
-	for (i = 0; i < nA; i += 1)
-		rowSum = 0
-		for (j = 0; j < nB; j += 1)
-			rowSum += crossTab[i][j]
-			sumCells += crossTab[i][j] * (crossTab[i][j] - 1) / 2
-		endfor
-		sumRows += rowSum * (rowSum - 1) / 2
-	endfor
-	for (j = 0; j < nB; j += 1)
-		colSum = 0
-		for (i = 0; i < nA; i += 1)
-			colSum += crossTab[i][j]
-		endfor
-		sumCols += colSum * (colSum - 1) / 2
-	endfor
-	variable expected = sumRows * sumCols / (total * (total - 1) / 2)
-	return (sumCells - expected) / ((sumRows + sumCols) / 2 - expected)
-End
-
-/// @brief Fraction of all pixels in the majority true region of their cluster.
-static Function Purity(WAVE crossTab)
-	variable i, j, largest, correct = 0
-	for (i = 0; i < DimSize(crossTab, 0); i += 1)
-		largest = 0
-		for (j = 0; j < DimSize(crossTab, 1); j += 1)
-			largest = max(largest, crossTab[i][j])
-		endfor
-		correct += largest
-	endfor
-	return correct / sum(crossTab)
-End
-
-/// @brief Fraction of one true region's pixels in clusters where that region is the majority.
-static Function RegionRecall(WAVE crossTab, variable region)
-	variable i, j, largest, recovered = 0, regionTotal = 0
-	for (i = 0; i < DimSize(crossTab, 0); i += 1)
-		largest = 0
-		for (j = 0; j < DimSize(crossTab, 1); j += 1)
-			largest = max(largest, crossTab[i][j])
-		endfor
-		regionTotal += crossTab[i][region]
-		if (crossTab[i][region] > 0 && crossTab[i][region] == largest)
-			recovered += crossTab[i][region]
+/// @brief Pixel weights for a split-half, with the denominator taken only from that half's pre-edge layers.
+static Function/WAVE HalfWeights(WAVE w3d, WAVE rowW, WAVE colW, variable preFirst, variable preLast, variable noNorm, variable slabNy)
+	Duplicate/FREE/R=[preFirst,preLast] colW, preW
+	variable nPre = sum(preW), yFirst, first
+	if (noNorm || nPre == 0)
+		if (!noNorm)
+			print "Split-half: a half has no denominator layers, so it shares the full denominator."
 		endif
+		return rowW
+	endif
+	Duplicate/FREE rowW, halfW
+	for (yFirst = 0; yFirst < DimSize(w3d, 1); yFirst += slabNy)
+		WAVE slab = RawSlab(w3d, yFirst, slabNy)
+		Duplicate/FREE/RMD=[][preFirst,preLast] slab, denomLayers
+		MatrixOP/FREE rowSums = denomLayers x preW
+		first = DimSize(w3d, 0) * yFirst
+		halfW[first, first + DimSize(slab, 0) - 1] = (rowW[p] > 0 && rowSums[p - first][0] > 0) ? nPre / rowSums[p - first][0] : 0
 	endfor
-	return recovered / regionTotal
+	return halfW
 End
 
-/// @brief Pick random members of a population, keeping them as columns.
-static Function/WAVE SampleMembers(WAVE pop, variable sampleSize)
-	variable nMembers = DimSize(pop, 1)
-	sampleSize = min(sampleSize, nMembers)
-	Make/FREE/D/N=(sampleSize) picks = floor(abs(enoise(nMembers)))
-	picks = min(picks, nMembers - 1)
-	Make/FREE/D/N=(DimSize(pop, 0),sampleSize) sampled = pop[p][picks[q]]
-	return sampled
+/// @brief Eigenvectors in columns by descending eigenvalue; W_eigenValues is sorted to match.
+static Function/WAVE SortedVectors(WAVE scatterW)
+	MatrixEigenV/SYM/EVEC scatterW
+	WAVE W_eigenValues, M_eigenVectors
+	Redimension/N=(V_npnts) W_eigenValues
+	Make/FREE/N=(V_npnts) order = p
+	Sort/R W_eigenValues, W_eigenValues, order
+	Make/FREE/D/N=(DimSize(scatterW, 0),V_npnts) sorted = M_eigenVectors[p][order[q]]
+	return sorted
 End
 
-/// @brief Choose starting centres by k-means++ seeding on a sample of the population.
-/// @details The first centre is a random member. Each further one is a member drawn with
-/// probability proportional to its squared distance from the nearest centre so far.
-/// @returns Centres in columns, for KMeans/INIT=2/INW.
-static Function/WAVE KMeansPlusPlus(WAVE pop, variable nClasses, variable seed, variable sampleSize)
+/// @brief Scores with rows as pixels and columns as components; NaN at excluded pixels.
+static Function/WAVE Scores(WAVE w3d, WAVE rowW, WAVE colW, WAVE vectors, variable nComps, variable slabNy)
+	variable yFirst, first
+	Duplicate/FREE/RMD=[][0,nComps - 1] vectors, kept
+	Make/FREE/S/N=(numpnts(rowW),nComps) flat
+	for (yFirst = 0; yFirst < DimSize(w3d, 1); yFirst += slabNy)
+		WAVE weighted = WeightedSlab(w3d, rowW, colW, yFirst, slabNy)
+		MatrixOP/FREE slabScores = weighted x kept
+		first = DimSize(w3d, 0) * yFirst
+		flat[first, first + DimSize(slabScores, 0) - 1][] = slabScores[p - first][q]
+	endfor
+	flat = rowW[p] > 0 ? flat[p][q] : NaN
+	return flat
+End
+
+/// @brief Pearson r over the elements where both waves are finite.
+static Function FiniteCorrelation(WAVE waveA, WAVE waveB)
+	MatrixOP/FREE finiteA = zapNaNs(waveA + 0 * waveB)
+	MatrixOP/FREE finiteB = zapNaNs(waveB + 0 * waveA)
+	return StatsCorrelation(finiteA, finiteB)
+End
+
+/// @brief Correlation between neighbouring rows of a 2D wave.
+static Function LagCorrelation(WAVE w)
+	Duplicate/FREE/R=[0, DimSize(w, 0) - 2][] w, lower
+	Duplicate/FREE/R=[1, DimSize(w, 0) - 1][] w, upper
+	return FiniteCorrelation(lower, upper)
+End
+
+/// @brief k-means++ seeding: each new centre is drawn with probability proportional to squared distance.
+static Function/WAVE KMeansPlusPlus(WAVE pop, variable nClasses, variable seed)
 	SetRandomSeed mod(seed * 0.0917, 1)
-	WAVE sampled = SampleMembers(pop, sampleSize)
-	variable nDims = DimSize(sampled, 0), nSample = DimSize(sampled, 1), classIndex, pick, total
-	Make/FREE/D/N=(nDims,nClasses) centres
-	Make/FREE/D/N=(nDims) centre
-	Make/FREE/D/N=(nSample) nearest = inf, cumulative
-
-	pick = min(floor(abs(enoise(nSample))), nSample - 1)
+	variable nMembers = DimSize(pop, 1), classIndex, pick = min(floor(abs(enoise(nMembers))), nMembers - 1)
+	Make/FREE/D/N=(DimSize(pop, 0),nClasses) centres
+	Make/FREE/D/N=(DimSize(pop, 0)) centre
+	Make/FREE/D/N=(nMembers) nearest = inf, cumulative
 	for (classIndex = 0; classIndex < nClasses; classIndex += 1)
-		centre = sampled[p][pick]
+		centre = pop[p][pick]
 		centres[][classIndex] = centre[p]
-		MatrixOP/FREE distances = (sumCols(magSqr(sampled - colRepeat(centre, nSample))))^t; AbortOnRTE
+		MatrixOP/FREE distances = (sumCols(magSqr(pop - colRepeat(centre, nMembers))))^t
 		nearest = min(nearest[p], distances[p][0])
 		cumulative = nearest[p]
 		cumulative[1,] = cumulative[p - 1] + nearest[p]
-		total = cumulative[nSample - 1]
-		if (total > 0)
-			pick = BinarySearch(cumulative, abs(enoise(total))) + 1
-			pick = min(max(pick, 0), nSample - 1)
-		else
-			pick = min(floor(abs(enoise(nSample))), nSample - 1)
-		endif
+		pick = min(BinarySearch(cumulative, abs(enoise(cumulative[nMembers - 1]))) + 1, nMembers - 1)
+		pick = max(pick, 0)
 	endfor
 	return centres
 End
 
-/// @brief Run five seeds of one KMeans setup against the known regions and print one line.
-/// @param usePlusPlus 1 for k-means++ starts through /INW, 0 for Igor's /INIT=3.
-/// @returns The labels of the first seed.
-static Function/WAVE RunKMeansVariant(string variantName, WAVE pop, WAVE truth, variable nRegions, variable nClasses, variable tolerance, variable usePlusPlus)
-	variable seed, timerRef, seconds = 0, wcssValue, wcssMin = inf, wcssMax = -inf, usedMin = inf, columnsMin = inf
-	variable ariValue, ariMin = inf, ariMax = -inf, purityMin = inf, rareMin = inf, agreeMin = inf
+/// @brief Fit five k-means++ restarts on a sample and return the lowest-WCSS centres.
+static Function/WAVE BestSampleFit(WAVE sampled, variable nClasses)
+	variable seed, wcss, wcssMin = inf, wcssMax = -inf
 	for (seed = 1; seed <= 5; seed += 1)
-		timerRef = StartMSTimer
-		if (usePlusPlus)
-			WAVE starts = KMeansPlusPlus(pop, nClasses, seed, 100000)
-			KMeans/NCLS=(nClasses)/INIT=2/INW=starts/DIST=2/DEAD=2/OUT=2/TER=2/TERN=(tolerance) pop; AbortOnRTE
-		else
-			KMeans/NCLS=(nClasses)/INIT=3/DIST=2/DEAD=2/OUT=2/TER=2/TERN=(tolerance)/SEED=(seed) pop; AbortOnRTE
-		endif
-		seconds += ElapsedSeconds(timerRef)
-		WAVE W_KMMembers, M_KMClasses
-
-		usedMin = min(usedMin, UsedClasses(M_KMClasses))
-		columnsMin = min(columnsMin, DimSize(M_KMClasses, 1))
-
-		Make/FREE/D/N=(DimSize(pop, 0),DimSize(pop, 1)) residual = pop[p][q] - M_KMClasses[p][W_KMMembers[q]]
-		MatrixOP/FREE wcssWave = sumSqr(residual)
-		wcssValue = wcssWave[0]
-		wcssMin = min(wcssMin, wcssValue)
-		wcssMax = max(wcssMax, wcssValue)
-
-		WAVE crossTab = Contingency(W_KMMembers, truth, nClasses, nRegions)
-		ariValue = AdjustedRand(crossTab)
-		ariMin = min(ariMin, ariValue)
-		ariMax = max(ariMax, ariValue)
-		purityMin = min(purityMin, Purity(crossTab))
-		rareMin = min(rareMin, RegionRecall(crossTab, nRegions - 1))
-
-		if (seed == 1)
-			Duplicate/FREE W_KMMembers, firstLabels
-		else
-			WAVE agreement = Contingency(W_KMMembers, firstLabels, nClasses, nClasses)
-			agreeMin = min(agreeMin, AdjustedRand(agreement))
+		WAVE starts = KMeansPlusPlus(sampled, nClasses, seed)
+		KMeans/NCLS=(nClasses)/INIT=2/INW=starts/DIST=2/DEAD=2/OUT=2/TER=2/TERN=1 sampled
+		WAVE M_KMClasses, W_KMMembers
+		Make/FREE/D/N=(DimSize(sampled, 0),DimSize(sampled, 1)) resid = (sampled[p][q] - M_KMClasses[p][W_KMMembers[q]])^2
+		wcss = sum(resid)
+		wcssMax = max(wcssMax, wcss)
+		if (wcss < wcssMin)
+			wcssMin = wcss
+			Duplicate/FREE/R=[0, DimSize(M_KMClasses, 0) - 2][] M_KMClasses, candidate
+			WAVE best = candidate
 		endif
 	endfor
-	printf "%s: mean %.2f s; M_KMClasses columns >= %d; classes used >= %d; WCSS %.7g to %.7g; truth ARI %.3f to %.3f; purity >= %.3f; rare region recall >= %.3f; seed agreement ARI >= %.3f\r", variantName, seconds / 5, columnsMin, usedMin, wcssMin, wcssMax, ariMin, ariMax, purityMin, rareMin, agreeMin
-	return firstLabels
+	printf "Sample fit: WCSS %.7g to %.7g over 5 restarts\r", wcssMin, wcssMax
+	return best
 End
 
-/// @function KMeansConvergence
-/// @brief Test KMeans starts, stopping and PCA centring on a phantom with known regions.
-/// @details Four stripes plus one small central region (about 0.6% of pixels), each with
-/// its own absorption peak. Every line runs five seeds.
-/// @param nx,ny,nE Stack size.
-/// @param nKeep Number of components to cluster.
-/// @param nClasses Number of KMeans classes; 5 is the true count.
-static Function KMeansConvergence(variable nx, variable ny, variable nE, variable nKeep, variable nClasses)
+static Function RealStackTest([variable preFirst, variable preLast, variable noNorm, variable nKeep, variable nClasses, variable minSignal, variable whiten])
+	WAVE/Z w3d = ATH_Graph#TopImageToWaveRef()
+	if (!WaveExists(w3d) || WaveDims(w3d) != 3)
+		print "RealStackTest: bring a graph showing a 3D wave to the front."
+		return -1
+	endif
+	preFirst = ParamIsDefault(preFirst) ? 0 : preFirst
+	preLast = ParamIsDefault(preLast) ? max(preFirst + 2, floor(0.1 * DimSize(w3d, 2)) - 1) : preLast
 	DFREF savedDFR = GetDataFolderDFR()
 	try
-		SetDataFolder NewFreeDataFolder()
-		SetRandomSeed 0.13579
-		variable nPixels = nx * ny, nRegions = 5, halfSize = max(2, round(0.04 * nx))
-		variable planned = max(1, nPixels / 1000)
-		printf "\r---- KMeans convergence %d x %d x %d, keep %d, K=%d, planned TERN=%d ----\r", nx, ny, nE, nKeep, nClasses, planned
-
-		Make/FREE/D/N=(nx,ny) truth = floor(4 * p / nx)
-		truth = (abs(p - nx / 2) < halfSize && abs(q - ny / 2) < halfSize) ? 4 : truth
-		Make/FREE/S/N=(nx,ny,nE) src = 1000 + 300 * exp(-((r - nE * (truth[p][q] + 1) / 6) / (nE / 20))^2) + gnoise(20)
-		Redimension/E=1/N=(nPixels) truth
-
-		Duplicate/FREE src, flat
-		Redimension/D flat
-		Redimension/E=1/N=(nPixels,nE) flat
-
-		// Uncentred PCA, as the report proposes.
-		WAVE scatter = BuildScatter(src, ny, $""); AbortOnRTE
-		WAVE/WAVE eigenU = SortedEigen(scatter); AbortOnRTE
-		WAVE vectorsU = eigenU[1]
-		Duplicate/FREE/RMD=[][0,nKeep - 1] vectorsU, keptU
-		MatrixOP/FREE popU = (flat x keptU)^t; AbortOnRTE
-		MatrixOP/FREE popUShifted = subtractMean(popU, 2); AbortOnRTE
-
-		// Centred PCA: remove the mean from the scatter matrix.
-		MatrixOP/FREE columnSums = sumCols(flat); AbortOnRTE
-		Make/FREE/D/N=(nE,nE) scatterC = scatter[p][q] - columnSums[0][p] * columnSums[0][q] / nPixels
-		WAVE/WAVE eigenC = SortedEigen(scatterC); AbortOnRTE
-		WAVE vectorsC = eigenC[1]
-		Duplicate/FREE/RMD=[][0,nKeep - 1] vectorsC, keptC
-		MatrixOP/FREE popC = (flat x keptC)^t; AbortOnRTE
-		MatrixOP/FREE popCShifted = subtractMean(popC, 2); AbortOnRTE
-
-		RunKMeansVariant("Uncentred PCA, raw scores, TERN=1, /INIT=3", popU, truth, nRegions, nClasses, 1, 0)
-		WAVE labelsRaw = RunKMeansVariant("Uncentred PCA, raw scores, TERN=1, k-means++", popU, truth, nRegions, nClasses, 1, 1)
-		RunKMeansVariant("Uncentred PCA, shifted scores, TERN=1, /INIT=3", popUShifted, truth, nRegions, nClasses, 1, 0)
-		WAVE labelsShifted = RunKMeansVariant("Uncentred PCA, shifted scores, TERN=1, k-means++", popUShifted, truth, nRegions, nClasses, 1, 1)
-		RunKMeansVariant("Uncentred PCA, shifted scores, planned stop, k-means++", popUShifted, truth, nRegions, nClasses, planned, 1)
-		RunKMeansVariant("Centred PCA, shifted scores, TERN=1, /INIT=3", popCShifted, truth, nRegions, nClasses, 1, 0)
-		RunKMeansVariant("Centred PCA, shifted scores, TERN=1, k-means++", popCShifted, truth, nRegions, nClasses, 1, 1)
-
-		// With the same starting members, shifting every score should not change the result.
-		Duplicate/FREE labelsRaw, differ
-		differ = labelsRaw != labelsShifted
-		string detail
-		sprintf detail, "%d label(s) differ between raw and shifted scores with k-means++ (seed 1)", sum(differ)
-		Report("Score shift invariance", sum(differ) == 0, detail)
+		DFREF outDFR = TestCore(w3d, preFirst, preLast, noNorm, nKeep, nClasses, minSignal, whiten, 256e6); AbortOnRTE
+		ShowResults(outDFR); AbortOnRTE
 	catch
-		ReportAborted("KMeansConvergence")
+		printf "RealStackTest stopped: %s\r", GetRTErrMessage()
+		variable clearError = GetRTError(1)
 	endtry
 	SetDataFolder savedDFR
-	return 0
 End
 
-// ------------------------------------------------------- //
-// Thread safety compile checks. Change one 0 to 1 and compile: a compile error
-// means that operation cannot be called from a ThreadSafe function. Set it back
-// to 0 afterwards, or this file will not compile.
-// ------------------------------------------------------- //
+static Function/DF TestCore(WAVE w3d, variable preFirst, variable preLast, variable noNorm, variable nKeep, variable nClasses, variable minSignal, variable whiten, variable slabBytes)
+	variable nx = DimSize(w3d, 0), ny = DimSize(w3d, 1), nE = DimSize(w3d, 2), nPixels = nx * ny
+	variable slabNy = max(1, floor(slabBytes / (8 * nx * nE))), yFirst, first, nr, i, nBad = 0
+	printf "\r---- %s: %d x %d x %d, noNorm=%d, denominator layers %d to %d, minSignal=%g, whiten=%d ----\r", GetWavesDataFolder(w3d, 2), nx, ny, nE, noNorm, preFirst, preLast, minSignal, whiten
 
-#if 1
-ThreadSafe static Function ThreadCheckKMeans(WAVE pop)
-	KMeans pop
-End
-#endif
+	DFREF savedDFR = GetDataFolderDFR()
+	SetDataFolder GetWavesDataFolderDFR(w3d)
+	DFREF outDFR = ATH_DFR#CreateDataFolderGetDFREF(GetDataFolder(1) + UniqueName(CleanupName(NameOfWave(w3d)[0,20] + "_PCA", 0), 11, 0))
+	SetDataFolder NewFreeDataFolder()
 
-#if 0
-ThreadSafe static Function ThreadCheckMatrixEigenV(WAVE matA)
-	MatrixEigenV/SYM/EVEC matA
-End
-#endif
+	// Pixel weights: 1/denominator, or 0 for pixels with a non-finite or zero layer or a low denominator.
+	Make/FREE/D/N=(nPixels) rowW = 0, denominator = 1, ones = 1
+	Make/FREE/D/N=(nE) allLayers = 1, evenLayers = mod(p, 2) == 0, oddLayers = mod(p, 2) == 1
+	for (yFirst = 0; yFirst < ny; yFirst += slabNy)
+		WAVE slab = RawSlab(w3d, yFirst, slabNy)
+		first = nx * yFirst
+		nr = DimSize(slab, 0)
+		MatrixOP/FREE bad = sumRows(numType(slab)) + sumRows(equal(slab, 0))
+		if (!noNorm)
+			Duplicate/FREE/RMD=[][preFirst,preLast] slab, denomLayers
+			MatrixOP/FREE rowMeans = sumRows(replaceNaNs(denomLayers, 0)) / numCols(denomLayers)
+			denominator[first, first + nr - 1] = rowMeans[p - first][0]
+		endif
+		rowW[first, first + nr - 1] = (bad[p - first][0] == 0 && denominator[p] > minSignal) ? 1 / denominator[p] : 0
+		MatrixOP/FREE counts = sum(greater(bad, 0))
+		nBad += counts[0]
+	endfor
+	Extract/FREE/INDX rowW, validIndex, rowW > 0
+	variable nValid = numpnts(validIndex)
+	printf "Pixels: %d valid of %d; %d with a non-finite or zero layer\r", nValid, nPixels, nBad
 
-#if 0
-ThreadSafe static Function ThreadCheckMatrixSVD(WAVE matA)
-	MatrixSVD matA
+	WAVE vectors = SortedVectors(Scatter(w3d, rowW, allLayers, slabNy))
+	WAVE W_eigenValues
+	Duplicate/FREE W_eigenValues, values
+	variable nComps = min(20, numpnts(values)), lastScree = min(25, numpnts(values) - 1), kElbow = 1, farthest = -1, gap
+	Make/FREE/D/N=(numpnts(values)) logValues = ln(max(values[p], values[0] * 1e-14))
+	for (i = 1; i < lastScree; i += 1)
+		gap = abs(logValues[0] + (logValues[lastScree] - logValues[0]) * i / lastScree - logValues[i])
+		if (gap > farthest)
+			farthest = gap
+			kElbow = i + 1
+		endif
+	endfor
+	nKeep = nKeep < 1 ? kElbow : min(nKeep, nComps)
+	nClasses = nClasses < 1 ? max(5, 2 * nKeep) : nClasses
+	printf "Log-scree elbow: %d component(s); clustering with %d, K=%d\r", kElbow, nKeep, nClasses
+
+	WAVE flatScores = Scores(w3d, rowW, allLayers, vectors, nComps, slabNy)
+	Duplicate/FREE flatScores, scoreImages
+	Redimension/E=1/N=(nx,ny,nComps) scoreImages
+
+	// Split-half test: components found independently from even and odd layers, each with its own denominator.
+	variable nSplit = min(10, floor(nE / 2))
+	WAVE evenW = HalfWeights(w3d, rowW, evenLayers, preFirst, preLast, noNorm, slabNy)
+	WAVE oddW = HalfWeights(w3d, rowW, oddLayers, preFirst, preLast, noNorm, slabNy)
+	WAVE vectorsEven = SortedVectors(Scatter(w3d, evenW, evenLayers, slabNy))
+	WAVE scoresEven = Scores(w3d, evenW, evenLayers, vectorsEven, nSplit, slabNy)
+	WAVE vectorsOdd = SortedVectors(Scatter(w3d, oddW, oddLayers, slabNy))
+	WAVE scoresOdd = Scores(w3d, oddW, oddLayers, vectorsOdd, nSplit, slabNy)
+	Make/FREE/D/N=(nComps) splitValues = NaN
+	printf "Comp  fraction  spatial AC  spectral AC  |even-odd r|\r"
+	for (i = 0; i < nComps; i += 1)
+		MatrixOP/FREE image = layer(scoreImages, i)
+		MatrixOP/FREE vector = col(vectors, i)
+		if (i < nSplit)
+			MatrixOP/FREE scoreE = col(scoresEven, i)
+			MatrixOP/FREE scoreO = col(scoresOdd, i)
+			splitValues[i] = abs(FiniteCorrelation(scoreE, scoreO))
+		endif
+		printf "%4d  %8.2e  %10.3f  %11.3f  %12.3f\r", i + 1, values[i] / sum(values), LagCorrelation(image), LagCorrelation(vector), splitValues[i]
+	endfor
+
+	// Cluster the centred scores, optionally at unit variance: fit on a sample, then two iterations on all valid pixels.
+	Make/FREE/D/N=(nKeep,nValid) rawPop = flatScores[validIndex[q]][p]
+	MatrixOP/FREE centred = subtractMean(rawPop, 2)
+	MatrixOP/FREE scoreVar = sumRows(magSqr(centred)) / numCols(centred)
+	Make/FREE/D/N=(nKeep) scoreWeight = whiten ? 1 / sqrt(scoreVar[p]) : 1
+	MatrixOP/FREE pop = scaleRows(centred, scoreWeight)
+	SetRandomSeed 0.2468
+	variable nSample = min(100000, nValid)
+	Make/FREE/D/N=(nSample) picks = min(floor(abs(enoise(nValid))), nValid - 1)
+	Make/FREE/D/N=(nKeep,nSample) sampled = pop[p][picks[q]]
+	WAVE centres = BestSampleFit(sampled, nClasses)
+	KMeans/NCLS=(DimSize(centres, 1))/INIT=2/INW=centres/DIST=2/DEAD=2/OUT=2/TER=1/TERN=2 pop
+	WAVE M_KMClasses, W_KMMembers
+	variable nFinal = DimSize(M_KMClasses, 1)
+
+	// Renumber labels by descending size.
+	Make/FREE/D/N=(nFinal) sizes = M_KMClasses[nKeep][p], oldLabel = p, newLabel = p
+	Sort/R sizes, sizes, oldLabel
+	Sort oldLabel, newLabel
+	Make/FREE/S/N=(nPixels) clusterFlat = NaN
+	for (i = 0; i < nValid; i += 1)
+		clusterFlat[validIndex[i]] = newLabel[W_KMMembers[i]]
+	endfor
+
+	// Cluster spectra are means of the data.
+	Make/FREE/D/N=(nE,nFinal) spectraNorm = 0, spectraRaw = 0
+	for (yFirst = 0; yFirst < ny; yFirst += slabNy)
+		WAVE weighted = WeightedSlab(w3d, rowW, allLayers, yFirst, slabNy)
+		WAVE raw = WeightedSlab(w3d, ones, allLayers, yFirst, slabNy)
+		first = nx * yFirst
+		Make/FREE/D/N=(DimSize(raw, 0),nFinal) members = clusterFlat[first + p] == q
+		MatrixOP/FREE sumNorm = weighted^t x members
+		MatrixOP/FREE sumRaw = raw^t x members
+		spectraNorm += sumNorm
+		spectraRaw += sumRaw
+	endfor
+	spectraNorm /= max(1, sizes[q])
+	spectraRaw /= max(1, sizes[q])
+
+	Redimension/E=1/N=(nx,ny) clusterFlat, rowW, denominator
+	CopyScales/P w3d, clusterFlat, rowW, denominator, scoreImages
+	SetScale/P z, 0, 1, "", scoreImages
+	SetScale/P x, DimOffset(w3d, 2), DimDelta(w3d, 2), WaveUnits(w3d, 2), spectraNorm, spectraRaw, vectors
+	Duplicate/O scoreImages, outDFR:scores
+	Duplicate/O clusterFlat, outDFR:clusters
+	Duplicate/O spectraNorm, outDFR:clusterSpectraNorm
+	Duplicate/O spectraRaw, outDFR:clusterSpectraRaw
+	Duplicate/O denominator, outDFR:denominator
+	Duplicate/O vectors, outDFR:loadings
+	Duplicate/O values, outDFR:eigenvalues
+	Duplicate/O splitValues, outDFR:splitHalf
+	WAVE/SDFR=outDFR clustersOut = clusters
+	Note clustersOut, "Source: " + GetWavesDataFolder(w3d, 2) + "\nnoNorm=" + num2str(noNorm) + ", preFirst=" + num2str(preFirst) + ", preLast=" + num2str(preLast) + ", minSignal=" + num2str(minSignal) + ", nKeep=" + num2str(nKeep) + ", K=" + num2str(nFinal) + ", whiten=" + num2str(whiten)
+	printf "Class fractions: %s\rResults: %s\r", Fractions(sizes, nValid), GetDataFolder(1, outDFR)
+
+	SetDataFolder savedDFR
+	return outDFR
 End
-#endif
+
+static Function ShowResults(DFREF outDFR)
+	WAVE/SDFR=outDFR scoresOut = scores, clustersOut = clusters, spectraOut = clusterSpectraNorm, eigenOut = eigenvalues
+	variable i, nFinal = DimSize(spectraOut, 1)
+	string win = ATH_Display#NewImg(scoresOut)
+	win = ATH_Display#NewImg(clustersOut)
+	ModifyImage/W=$win $NameOfWave(clustersOut), ctab={-0.5, nFinal - 0.5, Rainbow, 0}
+	Display eigenOut as "Scree"
+	ModifyGraph log(left)=1, mode=4, marker=19
+	Display spectraOut[][0] as "Cluster spectra"
+	for (i = 1; i < nFinal; i += 1)
+		AppendToGraph spectraOut[][i]
+	endfor
+End
+
+static Function Report(string checkName, variable passed, string detail, variable &failed)
+	printf "%s  %s: %s\r", SelectString(passed, "FAIL", "PASS"), checkName, detail
+	failed += !passed
+End
+
+/// @brief Run the whole test on synthetic data with known phases and spectra; its temporary folder is removed.
+static Function KnownAnswerTest()
+	DFREF savedDFR = GetDataFolderDFR()
+	SetDataFolder root:
+	string folder = "root:" + UniqueName("ATH_PCAPhase0Test", 11, 0)
+	variable failed = 0, nx = 128, ny = 97, nE = 60
+	NewDataFolder/S $folder
+	try
+		// Four phases, one covering about 1% of the pixels, under uneven brightness.
+		Make/FREE/D/N=(nE,4) known = 1 + 0.5 * exp(-((p - 20 - 10 * q) / 4)^2)
+		Make/FREE/D/N=(nx,ny) truth = p < 40 ? (q < 30 ? 0 : 1) : 2
+		truth[100,110][20,30] = 3
+		SetRandomSeed 0.7531
+		Make/S/N=(nx,ny,nE) phantom = 100 * (1 + 0.3 * sin(2 * Pi * p / nx) * cos(2 * Pi * q / ny)) * known[r][truth[p][q]] * (1 + gnoise(0.01))
+		phantom[5][7][33] = NaN
+		phantom[6][8][3] = NaN
+		KnownAnswerRun(phantom, truth, known, 0, failed); AbortOnRTE
+		KnownAnswerRun(phantom, truth, known, 1, failed); AbortOnRTE
+	catch
+		printf "FAIL  KnownAnswerTest stopped: %s\r", GetRTErrMessage()
+		variable clearError = GetRTError(1)
+		failed += 1
+	endtry
+	SetDataFolder savedDFR
+	KillDataFolder/Z $folder
+	printf "\rKnownAnswerTest: %d failure(s)\r", failed
+End
+
+static Function KnownAnswerRun(WAVE phantom, WAVE truth, WAVE known, variable whiten, variable &failed)
+	variable nx = DimSize(phantom, 0), ny = DimSize(phantom, 1), nE = DimSize(phantom, 2), nPixels = nx * ny, i, j, layerIndex
+	// The slab size of 7 rows leaves a shorter last slab, so slab joins are tested too.
+	DFREF outDFR = TestCore(phantom, 0, 9, 0, 4, 4, 0, whiten, 8 * nx * nE * 7)
+	WAVE/SDFR=outDFR clustersOut = clusters, spectraNorm = clusterSpectraNorm, spectraRaw = clusterSpectraRaw
+	WAVE/SDFR=outDFR eigenOut = eigenvalues, loadingsOut = loadings, scoresOut = scores, splitOut = splitHalf
+	printf "---- Known answers, whiten=%d ----\r", whiten
+
+	// Reference built pixel by pixel, without the slab, reshape or weighting code.
+	Make/FREE/D/N=(nPixels,nE) rawFlat = phantom[mod(p, nx)][floor(p / nx)][q]
+	MatrixOP/FREE rowTotals = sumRows(rawFlat)
+	Make/FREE/D/N=(nPixels) valid = numtype(rowTotals[p][0]) == 0, preAll = 0, preEven = 0
+	for (layerIndex = 0; layerIndex < 10; layerIndex += 1)
+		preAll += rawFlat[p][layerIndex]
+		if (mod(layerIndex, 2) == 0)
+			preEven += rawFlat[p][layerIndex]
+		endif
+	endfor
+	Make/FREE/D/N=(nPixels,nE) normFlat = valid[p] ? rawFlat[p][q] * 10 / preAll[p] : 0
+
+	MatrixSVD/DACA/U=1/V=1 normFlat
+	WAVE M_VT, W_W
+	Make/FREE/D/N=4 valueErr = abs(eigenOut[p] / W_W[p]^2 - 1)
+	Report("Eigenvalues match MatrixSVD", WaveMax(valueErr) < 1e-8, "largest relative error " + num2str(WaveMax(valueErr)), failed)
+	MatrixOP/FREE overlap = abs(M_VT x loadingsOut)
+	Make/FREE/D/N=4 cosines = overlap[p][p]
+	Report("Eigenvectors match MatrixSVD", WaveMin(cosines) > 0.999999, "lowest |cos| " + num2str(WaveMin(cosines)), failed)
+
+	MatrixOP/FREE directScores = normFlat x loadingsOut
+	Make/FREE/D/N=(nPixels,DimSize(scoresOut, 2)) scoreErr = valid[p] ? abs(scoresOut[mod(p, nx)][floor(p / nx)][q] - directScores[p][q]) : 0
+	Report("Score images match direct projection", WaveMax(scoreErr) < 1e-4, "largest error " + num2str(WaveMax(scoreErr)), failed)
+
+	// Component 1 is excluded: the phases barely differ along it, so each half's denominator noise lowers its r.
+	Duplicate/FREE/R=[1,3] splitOut, splitSignal
+	Duplicate/FREE/R=[4,9] splitOut, splitNoise
+	Report("Split-half separates signal from noise", WaveMin(splitSignal) > 0.9 && WaveMax(splitNoise) < 0.5, "components 2-4 at least " + num2str(WaveMin(splitSignal)) + ", noise at most " + num2str(WaveMax(splitNoise)) + ", component 1 " + num2str(splitOut[0]), failed)
+
+	Make/FREE/D/N=(nE) evenLayers = mod(p, 2) == 0
+	WAVE evenW = HalfWeights(phantom, valid, evenLayers, 0, 9, 0, 7)
+	Make/FREE/D/N=(nPixels) halfErr = valid[p] ? abs(evenW[p] * preEven[p] / 5 - 1) : 0
+	Report("Split-half uses its own denominator", WaveMax(halfErr) < 1e-10, "largest relative error " + num2str(WaveMax(halfErr)), failed)
+
+	// Match each known phase to the class holding most of its pixels.
+	Make/FREE/D/N=(4,4) confusion = 0
+	Make/FREE/D/N=4 classOf = 0
+	variable nExcluded = 0, correct = 0, best
+	for (i = 0; i < nPixels; i += 1)
+		if (numtype(clustersOut[mod(i, nx)][floor(i / nx)]) != 0)
+			nExcluded += 1
+		else
+			confusion[truth[mod(i, nx)][floor(i / nx)]][clustersOut[mod(i, nx)][floor(i / nx)]] += 1
+		endif
+	endfor
+	for (i = 0; i < 4; i += 1)
+		best = -1
+		for (j = 0; j < 4; j += 1)
+			if (confusion[i][j] > best)
+				best = confusion[i][j]
+				classOf[i] = j
+			endif
+		endfor
+		correct += best
+	endfor
+	Duplicate/FREE classOf, sortedClasses
+	Sort sortedClasses, sortedClasses
+	Make/FREE/D/N=4 classMissing = sortedClasses[p] != p
+	Report("Bad pixels are excluded", nExcluded == 2, num2str(nExcluded) + " excluded of 2 expected", failed)
+	Report("Classes recover the four phases", DimSize(spectraNorm, 1) == 4 && sum(classMissing) == 0 && correct / (nPixels - 2) >= 0.999, num2str(DimSize(spectraNorm, 1)) + " classes, " + num2str(correct / (nPixels - 2)) + " of pixels correct", failed)
+
+	Make/FREE/D/N=(nE,4) normErr = abs(spectraNorm[p][classOf[q]] - known[p][q])
+	Report("Normalised spectra match the known spectra", WaveMax(normErr) < 0.01, "largest error " + num2str(WaveMax(normErr)), failed)
+
+	// A raw spectrum averaged directly over each class's labelled pixels; this also tests the class counts.
+	Make/FREE/D/N=(nPixels,4) members = clustersOut[mod(p, nx)][floor(p / nx)] == classOf[q]
+	MatrixOP/FREE rawFilled = replaceNaNs(rawFlat, 0)
+	MatrixOP/FREE rawSums = rawFilled^t x members
+	MatrixOP/FREE counts = sumCols(members)
+	Make/FREE/D/N=(nE,4) rawErr = abs(spectraRaw[p][classOf[q]] * counts[0][q] / rawSums[p][q] - 1)
+	Report("Raw spectra match labels and class counts", WaveMax(rawErr) < 1e-6, "largest relative error " + num2str(WaveMax(rawErr)), failed)
+End
+
+static Function/S Fractions(WAVE sizes, variable total)
+	string text = ""
+	variable i
+	for (i = 0; i < numpnts(sizes); i += 1)
+		text += num2str(sizes[i] / total) + " "
+	endfor
+	return text
+End
