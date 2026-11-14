@@ -72,22 +72,17 @@ static Function MainMenu()
 	variable ncols = DimSize(imgWaveRef,1)
 	string axisX, axisY
 	[axisX, axisY] = ATH_Graph#GetAxes(grfName=winNameStr)
-	string cmdStr, axisStr, dumpStr, val1Str, val2Str
-	string axisTopRangeStr = StringByKey("SETAXISCMD", AxisInfo("", axisX))
-	SplitString/E="\s*([A-Z,a-z,^a-zA-Z0-9]*)\s*([A-Z,a-z]*)\s*([-]?[0-9]*[.]?[0-9]+)\s*(,)\s*([-]?[0-9]*[.]?[0-9]+)\s*"\
-	axisTopRangeStr, cmdStr, axisStr, val1Str, dumpStr, val2Str
-	variable midOfImageX = 0.5 * (str2num(val1Str) + str2num(val2Str))
-	string axisLeftRangeStr = StringByKey("SETAXISCMD", AxisInfo("", axisY))
-	SplitString/E="\s*([A-Z,a-z,^a-zA-Z0-9]*)\s*([A-Z,a-z]*)\s*([-]?[0-9]*[.]?[0-9]+)\s*(,)\s*([-]?[0-9]*[.]?[0-9]+)\s*"\
-	axisLeftRangeStr, cmdStr, axisStr, val1Str, dumpStr, val2Str
-	variable midOfImageY = 0.5 * (str2num(val1Str) + str2num(val2Str))
+	GetAxis/Q $axisX
+	variable midX = 0.5 * (V_min + V_max)
+	GetAxis/Q $axisY
+	variable midY = 0.5 * (V_min + V_max)
 	// When autoscaled then SETAXISCMD is SetAxis/A
-	if(numtype(midOfImageX)) // if NaN
+	if(numtype(midX)) // if NaN
 		Cursor/W=$winNameStr/I/C=(65535,0,0)/S=1/P/N=1 E $imgNameTopGraphStr nrows*0.75, ncols*0.25
 		Cursor/W=$winNameStr/I/C=(65535,0,0)/S=1/P/N=1 F $imgNameTopGraphStr nrows*0.25, ncols*0.75
 	else
-		Cursor/W=$winNameStr/I/C=(65535,0,0)/S=1/N=1 E $imgNameTopGraphStr midOfImageX*1.05, midOfImageY*0.95
-		Cursor/W=$winNameStr/I/C=(65535,0,0)/S=1/N=1 F $imgNameTopGraphStr midOfImageX*0.95, midOfImageY*1.05
+		Cursor/W=$winNameStr/I/C=(65535,0,0)/S=1/N=1 E $imgNameTopGraphStr midX*1.05, midY*0.95
+		Cursor/W=$winNameStr/I/C=(65535,0,0)/S=1/N=1 F $imgNameTopGraphStr midX*0.95, midY*1.05
 	endif
 	InitialiseGraph(dfr)
 	SetWindow $winNameStr, hook(MyLineProfileHook) = ATH_LineProfile#CursorsHookFunction // Set the hook

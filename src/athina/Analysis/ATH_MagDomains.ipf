@@ -211,7 +211,8 @@ End
 /// @param angleStep (optional) Variable Optional angle increment in degrees. Defaults to 10.
 /// @returns Variable Returns 0 on completion.
 ///
-static Function InteractiveXMLDFitInspection(WAVE wRef,[variable firstAngle, variable angleStep])
+static Function InteractiveXMLDFitInspection(WAVE wRef,[variable firstAngle, variable angleStep,
+				 variable noTopGraph])
 	/// Interactive operation using a callback function
 	/// ATH_Cursors#CursorCallBack(WAVE wSrc, WAVE wRef, variable p0, variable q0)
 	//
@@ -221,22 +222,21 @@ static Function InteractiveXMLDFitInspection(WAVE wRef,[variable firstAngle, var
 	variable firstAngleRad = ParamIsDefault(firstAngle) ? -90 * pi/180 : firstAngle * pi/180
 	variable angleStepRad = ParamIsDefault(angleStep) ? 15 * pi/180 : angleStep * pi/180
 	
-	string winNameStr = WinName(0, 1, 1)//ATH_Display#NewImg(wRef)
+	if(noTopGraph)
+		ATH_Display#NewImg(wRef)		
+	else
+		string winNameStr = WinName(0, 1, 1)
+	endif
 	string imgNameTopGraphStr = ATH_Graph#TopImageName(grfName=winNameStr)
 	variable nrows = DimSize(wRef, 0)
 	variable ncols = DimSize(wRef, 1)
 	string axisX, axisY
 	[axisX, axisY] = ATH_Graph#GetAxes(grfName=winNameStr)
-	string cmdStr, axisStr, dumpStr, val1Str, val2Str
-	string axisTopRangeStr = StringByKey("SETAXISCMD", AxisInfo("", axisX))
-	SplitString/E="\s*([A-Z,a-z,^a-zA-Z0-9]*)\s*([A-Z,a-z]*)\s*([-]?[0-9]*[.]?[0-9]+)\s*(,)\s*([-]?[0-9]*[.]?[0-9]+)\s*"\
-	axisTopRangeStr, cmdStr, axisStr, val1Str, dumpStr, val2Str
-	variable midOfImageX = 0.5 * (str2num(val1Str) + str2num(val2Str))
-	string axisLeftRangeStr = StringByKey("SETAXISCMD", AxisInfo("", axisY))
-	SplitString/E="\s*([A-Z,a-z,^a-zA-Z0-9]*)\s*([A-Z,a-z]*)\s*([-]?[0-9]*[.]?[0-9]+)\s*(,)\s*([-]?[0-9]*[.]?[0-9]+)\s*"\
-	axisLeftRangeStr, cmdStr, axisStr, val1Str, dumpStr, val2Str
-	variable midOfImageY = 0.5 * (str2num(val1Str) + str2num(val2Str))	
-	Cursor/I/C=(65535,65535,0)/S=1/N=1 J $imgNameTopGraphStr midOfImageX, midOfImageY
+	GetAxis/Q $axisX
+	variable midX = 0.5 * (V_min + V_max)
+	GetAxis/Q $axisY
+	variable midY = 0.5 * (V_min + V_max)	
+	Cursor/I/C=(65535,65535,0)/S=1/N=1 J $imgNameTopGraphStr midX, midY
 	// Make folder in database
 	DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF("root:Packages:ATH_DataFolder:iCursorAction:" + imgNameTopGraphStr) // Root folder here
 	// Store globals

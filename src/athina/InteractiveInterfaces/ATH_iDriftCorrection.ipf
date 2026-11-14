@@ -71,22 +71,19 @@ static Function CreatePanel()
 		return 1
 	endif
 
-	string cmdStr, axisStr, dumpStr, val1Str, val2Str
-	string axisTopRangeStr = StringByKey("SETAXISCMD", AxisInfo("", "top"))
-	SplitString/E="\s*([A-Z,a-z,^a-zA-Z0-9]*)\s*([A-Z,a-z]*)\s*([-]?[0-9]*[.]?[0-9]+)\s*(,)\s*([-]?[0-9]*[.]?[0-9]+)\s*"\
-	axisTopRangeStr, cmdStr, axisStr, val1Str, dumpStr, val2Str
-	variable midOfImageX = 0.5 * (str2num(val1Str) + str2num(val2Str))
-	string axisLeftRangeStr = StringByKey("SETAXISCMD", AxisInfo("", "left"))
-	SplitString/E="\s*([A-Z,a-z,^a-zA-Z0-9]*)\s*([A-Z,a-z]*)\s*([-]?[0-9]*[.]?[0-9]+)\s*(,)\s*([-]?[0-9]*[.]?[0-9]+)\s*"\
-	axisLeftRangeStr, cmdStr, axisStr, val1Str, dumpStr, val2Str
-	variable midOfImageY = 0.5 * (str2num(val1Str) + str2num(val2Str))
+	string axisX, axisY
+	[axisX, axisY] = ATH_Graph#GetAxes(grfName=winNameStr)
+	GetAxis/Q $axisX
+	variable midX = 0.5 * (V_min + V_max)
+	GetAxis/Q $axisY
+	variable midY = 0.5 * (V_min + V_max)
 	// When autoscaled then SETAXISCMD is SetAxis/A
-	if(numtype(midOfImageX)) // if NaN
-		midOfImageX = 0.5
-		midOfImageY = 0.5
+	if(numtype(midX)) // if NaN
+		midX = 0.5
+		midY = 0.5
 		Cursor/W=$winNameStr/I/F/L=0/H=1/C=(1,65535,33232)/S=2/N=1/P I $imgNameTopGraphStr 0.5, 0.5
 	else
-		Cursor/W=$winNameStr/I/F/L=0/H=1/C=(1,65535,33232)/S=2/N=1 I $imgNameTopGraphStr midOfImageX, midOfImageY
+		Cursor/W=$winNameStr/I/F/L=0/H=1/C=(1,65535,33232)/S=2/N=1 I $imgNameTopGraphStr midX, midY
 	endif
 	//Duplicate the wave for backup
 	DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF("root:Packages:ATH_DataFolder:InteractiveDriftCorrection:" + winNameStr) // Root folder here
@@ -105,8 +102,8 @@ static Function CreatePanel()
 	variable/G dfr:gATH_w3dnlayers = DimSize(w3dref, 2) // 0 for 2D wave
 	variable/G dfr:gATH_AnchorPositionX = NaN // Not set
 	variable/G dfr:gATH_AnchorPositionY = NaN
-	variable/G dfr:gATH_CursorPositionX = midOfImageX
-	variable/G dfr:gATH_CursorPositionY = midOfImageY
+	variable/G dfr:gATH_CursorPositionX = midX
+	variable/G dfr:gATH_CursorPositionY = midY
 	variable/G dfr:gATH_dx = DimDelta(w3dref, 0)
 	variable/G dfr:gATH_dy = DimDelta(w3dref, 1)
 	variable/G dfr:gATH_SubPixelMode = 0
@@ -759,20 +756,16 @@ static Function FastModeCheckbox(STRUCT WMCheckboxAction& cb) : CheckBoxControl
 			gATH_FastMode = 0
 			DrawAction/L=Overlay/W=$gATH_WindowNameStr delete
 			// Copy code here
-			string cmdStr, axisStr, dumpStr, val1Str, val2Str
-			string axisTopRangeStr = StringByKey("SETAXISCMD", AxisInfo("", "top"))
-			SplitString/E="\s*([A-Z,a-z,^a-zA-Z0-9]*)\s*([A-Z,a-z]*)\s*([-]?[0-9]*[.]?[0-9]+)\s*(,)\s*([-]?[0-9]*[.]?[0-9]+)\s*"\
-			axisTopRangeStr, cmdStr, axisStr, val1Str, dumpStr, val2Str
-			variable midOfImageX = 0.5 * (str2num(val1Str) + str2num(val2Str))
-			string axisLeftRangeStr = StringByKey("SETAXISCMD", AxisInfo("", "left"))
-			SplitString/E="\s*([A-Z,a-z,^a-zA-Z0-9]*)\s*([A-Z,a-z]*)\s*([-]?[0-9]*[.]?[0-9]+)\s*(,)\s*([-]?[0-9]*[.]?[0-9]+)\s*"\
-			axisLeftRangeStr, cmdStr, axisStr, val1Str, dumpStr, val2Str
-			variable midOfImageY = 0.5 * (str2num(val1Str) + str2num(val2Str))
-			// When autoscaled then SETAXISCMD is SetAxis/A
-			if(numtype(midOfImageX)) // If we have a Nan!
+		 	string axisX, axisY
+			[axisX, axisY] = ATH_Graph#GetAxes(grfName=gATH_WindowNameStr)
+			GetAxis/Q $axisX
+			variable midX = 0.5 * (V_min + V_max)
+			GetAxis/Q $axisY
+			variable midY = 0.5 * (V_min + V_max)
+			if(numtype(midX)) // If we have a Nan!
 				Cursor/W=$gATH_WindowNameStr/I/F/L=0/H=1/C=(1,65535,33232)/S=2/P I $gATH_imgNameTopWindowStr 0.5, 0.5
 			else
-				Cursor/W=$gATH_WindowNameStr/I/F/L=0/H=1/C=(1,65535,33232)/S=2 I $gATH_imgNameTopWindowStr midOfImageX, midOfImageY
+				Cursor/W=$gATH_WindowNameStr/I/F/L=0/H=1/C=(1,65535,33232)/S=2 I $gATH_imgNameTopWindowStr midX, midY
 			endif
 			if(!numtype(gATH_AnchorPositionX))
 				Button DriftImage, win=$cb.win, disable = 0
