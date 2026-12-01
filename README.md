@@ -1,5 +1,15 @@
 # athina
 
+## News: pyathina released
+
+There is now a free version of **athina** written in Python, named **pyathina**, that emulates all the operations/functionalities of the original Igor Pro version. In some ways, it even extends the original code. The Python version will be actively developed. Find more info in the following repositories:
+
+https://gitlab.com/evangelosgolias/pyathina
+
+or
+
+https://github.com/evangelosgolias/pyathina
+
 ## Introduction
 
 **athina** is a data analysis package for the analysis of image-based data and has special features for analyzing datasets from spectromicroscopy experiments. It can handle data from experimental techniques such as:
@@ -35,8 +45,6 @@ If you use athina for your data analysis, please cite it using something like:
 
 Igor Pro 9 requires: - Windows 7 or later
 - macOS 10.15 (Catalina) or later
-
-**Note**: If you are using **Igor Pro 10.03** or ealier you need to update to the [latest nightly build](https://www.wavemetrics.net/Downloads/latest10/) due to a bug affecting core multithreaded operations (such as drift correction).
 
 For more information about Igor Pro, visit:
 https://www.wavemetrics.com
