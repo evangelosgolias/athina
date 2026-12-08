@@ -58,22 +58,23 @@ End
 /// @param x1 Second x coordinate.
 /// @param y1 Second y coordinate.
 /// @param s Slope of the line on which the returned points lie.
-/// @param d Distance separating the two returned points.
+/// @param d Distance of each returned point from A (they are 2d apart).
 /// @returns The x and y coordinates of both calculated points.
 static Function [variable xp0, variable yp0, variable xp1, variable yp1 ] GetBothPointsWithDistanceFromLine(variable x1, 
 																		  variable y1, variable s, variable d)
 	/// Return the coordinates of points with distance d from a line passing from A(x1, y1) with slope s.
 	/// Points are on either side of of A.
+	// Each point is at distance d from A, as in the general case below.
 	if(s == 0)
-		xp0 = x1 - d/2
-		xp1 = x1 + d/2
+		xp0 = x1 - d
+		xp1 = x1 + d
 		yp0 = y1
 		yp1 = y1
 	elseif(numtype(s) == 1)
 		xp0 = x1
 		xp1 = x1
-		yp0 = y1 - d/2
-		yp1 = y1 + d/2
+		yp0 = y1 - d
+		yp1 = y1 + d
 	else
 		xp0 = x1 - d * s / sqrt(s^2 + 1)
 		xp1 = x1 + d * s / sqrt(s^2 + 1)
@@ -328,7 +329,7 @@ static Function [WAVE wx, WAVE wy] XYWavesOfLineFromTwoPoints(variable x0,
 	[slope, shift] = LineEquationFromTwoPoints(x0, y0, x1, y1)
 	if(x0 == x1)
 		wx = x0
-		wy = x
+		wy = (y0 == y1) ? y0 : x // same point: SetScale/I with equal ends sets the step to 1
 	elseif(y0 == y1) // !!!Note: if y0 == y1 SetScale/I x, y0, y1, wy => SetScale/P x, 0, 1, wy
 		wx = x
 		wy = y0

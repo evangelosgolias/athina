@@ -38,7 +38,8 @@ static Function/WAVE FFT2D(WAVE wRef, [int mode])
 	Duplicate/FREE wref, wRefFree
 	Redimension/C wRefFree 	
 	string  basenameStr = NameOfWave(wRef) + "_FFT"
-	string destWaveNameStr = CreatedataObjectName(dfr, basenameStr, 1, 0, 1)
+	// FFT/DEST writes to the current data folder, so the name must be unique there
+	string destWaveNameStr = CreatedataObjectName(GetDataFolderDFR(), basenameStr, 1, 0, 1)
 	// FFT - power spectrum (magnitude)
 	FFT/OUT=(mode)/DEST=$destWaveNameStr wRefFree // dfr:$destWaveNameStr doesn't work
 	return $destWaveNameStr

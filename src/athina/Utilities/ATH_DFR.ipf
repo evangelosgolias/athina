@@ -121,7 +121,11 @@ static Function/S SanitizePath(string path)
 	string spath = "", str
 	for(i = 0; i < steps ; i++) // i = 0 & steps return NULL string
 		str = StringFromList(i, path, ":")
-		spath += PossiblyQuoteName(str) + ":"
+		if(strlen(str) >= 2 && !cmpstr(str[0], "'") && !cmpstr(str[strlen(str)-1], "'"))
+			spath += str + ":" // already quoted (e.g. from ImageNameList or GetDataFolder)
+		else
+			spath += PossiblyQuoteName(str) + ":"
+		endif
 	endfor
 	return spath
 End
@@ -169,12 +173,14 @@ static Function ZapAllDataFoldersInPath(string path)
 
 	variable numDataFolders = CountObjects(":", 4), i
 
-	for(i=0; i<numDataFolders; i+=1)
-		string nextPath = GetIndexedObjName(":", 4, i) 
-		KillDataFolder $nextPath 
+	for(i=numDataFolders-1; i>=0; i-=1) // from the end: the indices shift after each kill
+		string nextPath = GetIndexedObjName(":", 4, i)
+		if(strlen(nextPath)) // KillDataFolder $"" would kill the current folder
+			KillDataFolder $nextPath
+		endif
 	endfor
 
-	SetDataFolder saveDF 
+	SetDataFolder saveDF
 End
 
 /// @function PrintFoldersAndFiles
@@ -295,13 +301,13 @@ static Function DeleteEverythingButSomeFolders(string baseFolderPattern, string 
 			KillVariables/A
 			KillStrings/A
 			numChildDataFolders = CountObjectsDFR(dfr:$iterParentDataFolderStr, 4)
-			for(j = 0; j < numChildDataFolders; j++)
+			for(j = numChildDataFolders - 1; j >= 0; j--) // from the end: the indices shift after each kill
 				iterChildDataFolderStr = GetIndexedObjNameDFR(dfr:$iterParentDataFolderStr, 4, j)
-				if(FindListItem(iterChildDataFolderStr, keepFolders) == -1)
+				// KillDataFolder $"" would kill the current folder
+				if(strlen(iterChildDataFolderStr) && FindListItem(iterChildDataFolderStr, keepFolders) == -1)
 					KillDataFolder/Z $iterChildDataFolderStr
 				endif
 			endfor
-			break
 		endif
 		//WM_ZapDataInFolderTree(nextPath) 
 	endfor

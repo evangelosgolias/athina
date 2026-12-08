@@ -210,7 +210,7 @@ static Function iImgFilterButton(STRUCT WMButtonAction &ba) : ButtonControl
 			if(gATH_Gx*gATH_Gy) // Both have to be non-zero
 				Make/FREE/N=(DimSize(wSrc_fft,0),DimSize(wSrc_fft,1)) gaussWindow
 				Copyscales wSrc_fft,gaussWindow
-				gaussWindow = gauss(x,0,gATH_Gx,y,0,gATH_Gy)
+				gaussWindow = exp(-0.5*((x/gATH_Gx)^2 + (y/gATH_Gy)^2)) // peak 1: gauss() is normalised to unit area
 				MatrixOP/O wSrc_fft= wSrc_fft*gaussWindow
 			endif
 			variable minCTV, maxCTV, reverseCmap, valMin, valMax

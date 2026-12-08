@@ -60,7 +60,7 @@ static Function Make3DWaveUsingPattern(string wname3dStr, string pattern)
 	endif
 	// if name in use by a global wave/variable 
 	DFREF currDF = GetDataFolderDFR()
-	wname3dStr = CreatedataObjectName(currDFR, "ATH_stack", 1, 0, 0)
+	wname3dStr = CreatedataObjectName(currDF, wname3dStr, 1, 0, 0)
 
 	variable i
 	
@@ -474,10 +474,8 @@ static Function MakeWaveFromROI(WAVE wRef)
 	q0 = scaleToIndex(wRef, gATH_Stop, 1)
 	q1 = scaleToIndex(wRef, gATH_SBottom, 1)
 	DFREF currDF = GetDataFolderDFR()
-	string wnameStr = CreatedataObjectName(currDFR, basewavenameStr, 1, 0, 0)	
-	Duplicate/RMD=[p0, p1][q0, q1] wRef, $wnameStr
-	ATH_WaveOp#SetWaveOffsetZero(wRef, dim = 0)
-	ATH_WaveOp#SetWaveOffsetZero(wRef, dim = 1)	
+	string wnameStr = CreatedataObjectName(currDF, basewavenameStr, 1, 0, 0)
+	Duplicate/RMD=[p0, p1][q0, q1] wRef, $wnameStr // the source image is left as it is
 	string noteStr
 	string waveNameStr = GetWavesDataFolder(wRef, 2)
 	sprintf noteStr, "Image: %s, ROI:[%.4f, %.4f][%.4f, %.4f]", waveNameStr, gATH_Sleft, gATH_SRight, gATH_Stop, gATH_SBottom
@@ -632,7 +630,7 @@ static Function MatchWaveTypes(WAVE wRef, WAVE wDest)
 		case 128: // 64-bit integer
 			Redimension/L wDest
 			break
-		case 196: // 64-bit unsigned integer
+		case 192: // 64-bit unsigned integer (0x80 + 0x40)
 			Redimension/L/U wDest
 			break
 	endswitch
@@ -676,7 +674,7 @@ static Function WaveCasting(WAVE wRef, int wType)
 		case 128: // 64-bit integer
 			Redimension/L wRef
 			break
-		case 196: // 64-bit unsigned integer
+		case 192: // 64-bit unsigned integer (0x80 + 0x40)
 			Redimension/L/U wRef
 			break
 		default:
@@ -778,7 +776,7 @@ static Function GetWaveType(WAVE wRef)
 			return 32
 		case 128: // 64-bit integer
 			return 64
-		case 196: // 64-bit unsigned integer
+		case 192: // 64-bit unsigned integer (0x80 + 0x40)
 			return 64
 	endswitch
 	return 0 // if nothing matches
@@ -851,13 +849,17 @@ static Function RemoveZLineWave3D(Wave wRef, [variable z0, variable z1])
 		return -1
 	endif
 	
-	variable imax = DimSize(wRef, 0), jmax = DimSize(wRef, 0), i, j, shift, slope
+	if(!(WaveType(wRef) & 0x06)) // integer stacks can't hold the result
+		Redimension/S wRef
+	endif
+	variable imax = DimSize(wRef, 0), jmax = DimSize(wRef, 1), i, j, shift, slope
 	MatrixOP/S/O/FREE beamFREE = beam(wRef, 0, 0) // Get a beam to scale it
 	SetScale/I x, firstZ, lastZ, beamFREE
-	
+
 	for(i=0;i<imax;i++)
 		for(j=0;j<jmax;j++)
 			MatrixOP/S/O/FREE beamFREE = beam(wRef, i, j)
+			SetScale/I x, firstZ, lastZ, beamFREE // z0 and z1 are in z units
 			ATH_WaveOP#RemoveLineFromWave1D(beamFREE, x0 = z0, x1 = z1)
 			wRef[i][j][] = beamFREE[r]
 		endfor
@@ -871,15 +873,14 @@ End
 /// @param wRef Wave to modify in place.
 /// @returns The wave min pos.
 static Function GetWaveMinPos(WAVE wRef)
-	// Return the position of the maximun value of wave
-	variable items = numpnts(WRef), i, imim
-	imim = wRef[0]
+	// Return the scaled position of the minimum value of wave
+	variable items = numpnts(WRef), i, imin = 0
 	for(i=1;i<items;i++)
-		if(wRef[i] < imim)
-			imim = wRef[i]
+		if(wRef[i] < wRef[imin])
+			imin = i
 		endif
 	endfor
-	return imim
+	return pnt2x(wRef, imin)
 End
 
 /// @function GetWaveMaxPos
@@ -889,15 +890,14 @@ End
 /// @param wRef Wave to modify in place.
 /// @returns The wave max pos.
 static Function GetWaveMaxPos(WAVE wRef)
-	// Return the position of the maximun value of wave
-	variable items = numpnts(WRef), i, imax
-	imax = wRef[0]
+	// Return the scaled position of the maximum value of wave
+	variable items = numpnts(WRef), i, imax = 0
 	for(i=1;i<items;i++)
-		if(wRef[i] > imax)
-			imax = wRef[i]
+		if(wRef[i] > wRef[imax])
+			imax = i
 		endif
 	endfor
-	return imax
+	return pnt2x(wRef, imax)
 End
 
 /// @function AverageEvenOddLayers
@@ -917,19 +917,29 @@ static Function AverageEvenOddLayers(WAVE wRef, [variable offset])
 	DFREF dfr = GetDataFolderDFR()
 	string wNameOdd = CreateDataObjectName(dfr, NameOfWave(wRef)+"_odd", 1, 0, 1)	
 	string wNameEven = CreateDataObjectName(dfr, NameOfWave(wRef)+"_even", 1, 0, 1)
-	MatrixOP $wNameOdd = layer(wRef,0)
+	MatrixOP $wNameOdd = fp64(layer(wRef,0)) // double: integer sums would overflow
 	Duplicate $wNameOdd, $wNameEven
-	WAVE w0 = $wNameEven	
+	WAVE w0 = $wNameEven
 	WAVE w1 = $wNameOdd
 	w0 = 0
 	w1 = 0
-	variable nlayers = DimSize(wRef, 2), i
-	for(i = offset; i < nlayers- 1; i = i + 2)
+	variable nlayers = DimSize(wRef, 2), i, nEven = 0, nOdd = 0
+	for(i = offset; i < nlayers; i = i + 2)
 		WAVE wE = ATH_wRefListFree[i]
-		FastOP w0 += wE
-		WAVE wO = ATH_wRefListFree[i+1]
-		FastOP w1 += wO
+		w0 += wE[p][q]
+		nEven += 1
+		if(i + 1 < nlayers) // the last layer of an odd count has no partner
+			WAVE wO = ATH_wRefListFree[i+1]
+			w1 += wO[p][q]
+			nOdd += 1
+		endif
 	endfor
+	if(nEven)
+		w0 /= nEven
+	endif
+	if(nOdd)
+		w1 /= nOdd
+	endif
 	CopyScales/I wRef, w0, w1
 	KillWaves/Z ATH_wRefListFree
 	return 0

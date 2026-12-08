@@ -51,7 +51,7 @@ static Function TWaveRemoveEntriesFromPatters(WAVE/T textW, string patternStr, [
 	// We use this in ATH_LaunchDeleteBigWaves
 	variable otherWQ = ParamIsDefault(otherW) ? 0 : 1
 	variable numpts = DimSize(textW, 0), i
-	for(i = numpts - 1; i > 0; i--)
+	for(i = numpts - 1; i >= 0; i--) // row 0 too
 		if(Stringmatch(textW[i], patternStr))
 			DeletePoints i, 1, textW
 			if(otherWQ)
@@ -131,8 +131,8 @@ static Function TWaveRemoveEntriesFromStringList(WAVE/T textW, string stringList
 	
 	variable otherWQ = ParamIsDefault(otherW) ? 0 : 1
 	variable numpts = DimSize(textW, 0), i
-	for(i = numpts - 1; i > 0; i--)
-		if(1)
+	for(i = numpts - 1; i >= 0; i--) // row 0 too
+		if(WhichListItem(textW[i], stringListStr) > -1)
 			DeletePoints i, 1, textW
 			if(otherWQ)
 				DeletePoints i, 1, otherW

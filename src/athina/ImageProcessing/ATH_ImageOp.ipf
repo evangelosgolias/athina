@@ -408,24 +408,27 @@ static Function InsertImagesToImageStack(WAVE wRef, WAVE wIn, variable layerN)
 	// replace the last image and shift it. If you want to add after the last image 
 	// you have to use the append operation.
 	
-	if((DimSize(wRef, 0) == DimSize(wIn, 0)) && DimSize(wRef, 1) == DimSize(wRef, 1))
+	if((DimSize(wRef, 0) == DimSize(wIn, 0)) && DimSize(wRef, 1) == DimSize(wIn, 1))
 		variable x0, y0, z0, dx, dy, dz
 		[x0, y0, z0, dx, dy, dz] = ATH_WaveOp#GetScalesP(wRef)
+		string stackNoteStr = note(wRef) // Concatenate/O copies the note and scaling of its first source
 		//ImageTransform/O/INSW=wIn/P=(layerN) insertZplane wRef
-		//ATH_WaveOp#SetScalesP(wRef, x0, y0, z0, dx, dy, dz)
 		if(!layerN)
-			Concatenate/O/KILL/NP=2/FREE {wIn, wRef}, bufferWaveFree
+			Concatenate/O/NP=2/FREE {wIn, wRef}, bufferWaveFree
 			Duplicate/O bufferWaveFree, $GetWavesDataFolder(wRef,2)
 		elseif(layerN >= DimSize(wRef,2)) // append
-			Concatenate/O/KILL/NP=2/FREE {wRef, wIn}, bufferWaveFree
-			Duplicate/O bufferWaveFree, $GetWavesDataFolder(wRef,2)			
+			Concatenate/O/NP=2/FREE {wRef, wIn}, bufferWaveFree
+			Duplicate/O bufferWaveFree, $GetWavesDataFolder(wRef,2)
 		else
 			ImageTransform/P=(layerN)/NP=(DimSize(wRef,2)-layerN) removeZplane wRef
 			WAVE M_ReducedWave
-			ImageTransform/O/P=0/NP=(layerN) removeZplane wRef		
-			Concatenate/O/KILL/NP=2/FREE {M_ReducedWave, wIn, wRef}, bufferWaveFree
+			ImageTransform/O/P=0/NP=(layerN) removeZplane wRef
+			Concatenate/O/NP=2/FREE {M_ReducedWave, wIn, wRef}, bufferWaveFree
 			Duplicate/O bufferWaveFree, $GetWavesDataFolder(wRef,2)
+			KillWaves/Z M_ReducedWave
 		endif
+		ATH_WaveOp#SetScalesP(wRef, x0, y0, z0, dx, dy, dz) // keep the stack's own scaling
+		Note/K wRef, stackNoteStr
 	else
 		print "Image and stack must have the same lateral dimensions."
 		return -1
@@ -525,6 +528,8 @@ static Function ImageEdgeDetectionToStack(WAVE w3dref, string cmd, [variable ove
 	WAVE M_Stack
 	string stacknameStr = CreateDataObjectName(saveDF, NameofWave(w3dref) + "_edgeD", 1, 0, 1)
 	if(overwrite)
+		CopyScales/I w3dref, M_Stack // keep the stack's scaling, units and note
+		Note/K M_Stack, note(w3dref)
 		Duplicate/O M_stack, w3dref
 	else
 		MoveWave M_stack, saveDF:$stacknameStr
@@ -555,33 +560,41 @@ static Function ImageRotateAndScale(WAVE wRef, variable angle, [variable backup,
 	/// flipY = 0 when Mirror in ON ? 
 	backup = ParamIsDefault(backup) ? 0 : backup
 	flipY = ParamIsDefault(flipY) ? 0 : flipY
-	if(backup)
-		string backupWaveNameStr = NameOfWave(wRef) + ksATHBackupWaveExtention
-		DFREF wDFR = GetWavesDataFolderDFR(wRef)
-		Duplicate/O wRef, wDFR:$backupWaveNameStr
-		WAVE wRefbck = wDFR:$backupWaveNameStr
-	else
-		variable x0 = DimOffset(wRef, 0)
-		variable y0 = DimOffset(wRef, 1)	
-		variable z0 = DimOffset(wRef, 2)			
-		variable dx = DimDelta(wRef, 0)
-		variable dy = DimDelta(wRef, 1)
-		variable dz = DimDelta(wRef, 2)				
+	if(backup) // ask before replacing an existing backup
+		ATH_DFR#BackupWaveInWaveDFQ(wRef)
 	endif
+	variable x0 = DimOffset(wRef, 0)
+	variable y0 = DimOffset(wRef, 1)
+	variable z0 = DimOffset(wRef, 2)
+	variable dx = DimDelta(wRef, 0)
+	variable dy = DimDelta(wRef, 1)
+	variable dz = DimDelta(wRef, 2)
 	string noteStr = ""
 	if(flipY)
-		ImageTransform flipCols wRef // flip the y-axis
+		FlipColsAllLayers(wRef) // flip the y-axis of every layer
 		noteStr += "Flipped  y-axis (rows)\n"
 	endif
 	ImageRotate/O/E=0/A=(-angle) wRef
 	noteStr +="Image rotated by " + num2str(angle) + " deg\n"
 	Note wRef, noteStr
-	if(backup)
-		CopyScales/P wRefbck, wRef // /P needed here to prevent on image distances.	
+	// Keep the offset and pixel size of the source (per point) to preserve on-image distances.
+	SetScale/P x, x0, dx, wRef
+	SetScale/P y, y0, dy, wRef
+	SetScale/P z, z0, dz, wRef
+End
+
+/// @function FlipColsAllLayers
+/// @brief Flip the y-axis (columns) of an image, or of every layer of a stack.
+/// @details ImageTransform flipCols works on one plane of a 3D wave, so stacks are flipped layer by layer.
+/// @param w Wave to modify in place.
+static Function FlipColsAllLayers(WAVE w)
+	variable i, nL = DimSize(w, 2)
+	if(nL > 0)
+		for(i = 0; i < nL; i++)
+			ImageTransform/P=(i) flipCols w
+		endfor
 	else
-		SetScale/P x, x0, dx, wRef
-		SetScale/P y, y0, dy, wRef
-		SetScale/P z, z0, dz, wRef				
+		ImageTransform flipCols w
 	endif
 End
 
@@ -759,15 +772,16 @@ End
 static Function AverageImageRangeToStackOffset(WAVE w3d, variable NP0, variable NPL)
 	/// Average NPL image planes in stack starting from N0	
 	variable  nlayers = DimSize(w3d, 2), i
-	if(NP0 + NPL > nlayers)
+	if(NPL < 1 || NP0 + NPL > nlayers)
 		Abort "Dimension mismatch."
 	endif
-	MatrixOP/O $(NameOfWave(w3d) + "_avgPL_" + num2str(NP0) + "_" + num2str((NP0 + NPL))) = layer(w3d, 0)
+	MatrixOP/O $(NameOfWave(w3d) + "_avgPL_" + num2str(NP0) + "_" + num2str((NP0 + NPL))) = layer(w3d, NP0)
 	WAVE resW2d = $(NameOfWave(w3d) + "_avgPL_" + num2str(NP0) + "_" + num2str((NP0 + NPL)))
-	for(i = 0; i < NPL; i++)
+	for(i = 1; i < NPL; i++) // layer NP0 is already in resW2d
 		MatrixOP/O/FREE gLayerFree = layer(w3d, NP0 + i)
 		MatrixOP/O resW2d = resW2d + gLayerFree
 	endfor
+	MatrixOP/O resW2d = resW2d/NPL
 	CopyScales w3d, resW2d
 	return 0
 End
@@ -786,11 +800,11 @@ static Function AverageImageRangeToStack(WAVE w3d, variable NP0, variable NP1)
 	if(NP1 > nlayers - 1 || NP1 < NP0)
 		Abort "Dimension mismatch."
 	endif
-	MatrixOP/O $(NameOfWave(w3d) + "_avgPL_" + num2str(NP0) + "_" + num2str(NP1)) = layer(w3d, 0)
+	MatrixOP/O $(NameOfWave(w3d) + "_avgPL_" + num2str(NP0) + "_" + num2str(NP1)) = layer(w3d, NP0)
 	WAVE resW2d = $(NameOfWave(w3d) + "_avgPL_" + num2str(NP0) + "_" + num2str(NP1))
 	variable imax = NP1 - NP0 + 1// include endpoints
 
-	for(i = 0; i < imax; i++)
+	for(i = 1; i < imax; i++) // layer NP0 is already in resW2d
 		MatrixOP/O/FREE gLayerFree = layer(w3d, NP0 + i)
 		MatrixOP/O resW2d = resW2d + gLayerFree
 	endfor
@@ -825,19 +839,25 @@ static Function HistogramShiftToGaussianCenter(WAVE w2d, [variable overwrite])
 	variable x0 = W_coef[2] // Gaussian center
 	// Add the value to w2d
 	if(overwrite)
+		if(!(WaveType(w2d) & 0x06)) // integer images can't hold the shifted values
+			Redimension/S w2d
+		endif
 		w2d -= x0
 	else
 		string wRefNoteStr = note(w2d)
 		string baseWaveNameStr = NameofWave(w2d) + "_GaussCen"
-		string saveWaveNameStr = CreatedataObjectName(currDF, baseWaveNameStr, 1, 0, 0)	
+		string saveWaveNameStr = CreatedataObjectName(currDF, baseWaveNameStr, 1, 0, 0)
 		Duplicate w2d, currDF:$saveWaveNameStr
 		WAVE wref = currDF:$saveWaveNameStr
+		if(!(WaveType(wref) & 0x06))
+			Redimension/S wref
+		endif
 		wref -= x0
 		CopyScales w2d, wRef
 		Note wRef, wRefNoteStr
 	endif
 	SetDataFolder currDF
-	return 0
+	return x0 // the applied shift
 End
 
 /// @function HistogramShiftToGaussianCenterStack
@@ -861,7 +881,11 @@ static Function HistogramShiftToGaussianCenterStack(WAVE w3d, [variable overwrit
 	
 	Make/N=(nrows, ncols)/B/U ATH_ROIMask = 0
 	for(i = 0; i < nlayers; i++)
-		MatrixOP $("layerToStack_" + num2str(i)) = layer(w3d, i)
+		if(WaveType(w3d) & 0x06)
+			MatrixOP $("layerToStack_" + num2str(i)) = layer(w3d, i)
+		else // integer stacks can't hold the shifted values
+			MatrixOP $("layerToStack_" + num2str(i)) = fp32(layer(w3d, i))
+		endif
 		WAVE wRef = $("layerToStack_" + num2str(i))
 		ImageHistogram/R=ATH_ROIMask wRef
 		WAVE W_ImageHist
@@ -950,7 +974,7 @@ static Function RGB2Gray16Image(WAVE wRef)
 	string waveNameStr = CreateDataObjectName(cwdfr, basewnaneStr, 1, 0, 1)
 	Make/N=(nrows, ncols) $waveNameStr /WAVE=img
 	CopyScales wRef, img
-	img = 0.299*wRef[p][q][0] + 0.587*wRef[p][q][1] + 0.11*wRef[p][q][2]
+	img = 0.299*wRef[p][q][0] + 0.587*wRef[p][q][1] + 0.114*wRef[p][q][2]
 	return 0
 End
 
@@ -966,39 +990,45 @@ End
 static Function FlattenImage(WAVE wRef, string method, string kind, variable kernelN, variable iterN, [int overwrite])
 	// Flatten image
 	overwrite = ParamIsDefault(overwrite) ? 0 : overwrite
-	string allmethods = "gauss;avg;median:max;min" // method
+	string allmethods = "gauss;avg;median;max;min" // method
 	variable ifunc = WhichListItem(method, allmethods)
 	string allkinds = "additive;multiplicative" // kind
-	variable ikind = WhichListItem(kind, allkinds)	
+	variable ikind = WhichListItem(kind, allkinds)
 	if(ifunc == -1)
 		return -1
 	endif
 
 	Duplicate/O/FREE wRef, bkgFREE
+	if(!(WaveType(bkgFREE) & 0x06)) // compute the background in floating point
+		Redimension/S bkgFREE
+	endif
 	MatrixFilter/P=(iterN)/N=(kernelN) $method bkgFREE // MatrixFilter operation overwrites source
+	if(ikind) // multiplicative: divide by the background scaled to unit mean
+		WaveStats/Q/M=1 bkgFREE
+		if(!(V_avg > 0))
+			return -1
+		endif
+		bkgFREE = bkgFREE[p][q] > 0 ? bkgFREE[p][q] / V_avg : NaN
+	endif
 	if(overwrite)
+		if(!(WaveType(wRef) & 0x06)) // integer images can't hold the result
+			Redimension/S wRef
+		endif
 		if(ikind)
-			WaveStats/Q/M=1 bkgFREE
-			bkgFREE = (bkgFREE-V_min)/(V_max-V_min)
-			WaveStats/Q/M=1 bkgFREE
-			MatrixOP/O bkgFREE = bkgFREE+V_avg*equal(bkgFREE,0)
 			wRef /= bkgFREE
 		else
 			wRef -= bkgFREE
-		endif		
+		endif
 	else
 		string waveNameStr = NameOfWave(wRef)
 		DFREF dfr = GetDataFolderDFR()
 		string flattenWaveStr = CreateDataObjectName(dfr, waveNameStr + "_flt", 1, 0, 1)
 		if(ikind)
-			WaveStats/Q/M=1 bkgFREE
-			bkgFREE = (bkgFREE-V_min)/(V_max-V_min)
-			WaveStats/Q/M=1 bkgFREE		
-			MatrixOP/O bkgFREE = bkgFREE+V_avg*equal(bkgFREE,0)
 			MatrixOP $flattenWaveStr = wRef / bkgFREE
 		else
 			MatrixOP $flattenWaveStr = wRef - bkgFREE
 		endif
+		CopyScales wRef, $flattenWaveStr
 	endif
 	return 0
 End
@@ -1039,10 +1069,10 @@ static Function ImgRemoveBackground(WAVE wRef, [variable order, int useMask, var
 	
 	SetDataFolder saveDF
 	
-	if(WaveType(wRef) & 0x02) // We need a 32-bit float for better results
+	if(!(WaveType(wRef) & 0x06)) // Integer data: we need a 32-bit float, negative values wrap otherwise
 		Redimension/S wRef
 	endif
-	
+
 	// If you have a 2D wave
 	if(WaveDims(wRef) == 2)
 		ImageRemoveBackground/O/R=maskW/P=(order) wRef
@@ -1054,16 +1084,15 @@ static Function ImgRemoveBackground(WAVE wRef, [variable order, int useMask, var
 	// If you have a 3D wave
 	if(WaveDims(wRef) == 3)
 		if(layerN < 0) // layerN < 0 to apply to all layers
-			Make/WAVE/N=(nlayers) ww	
-			MultiThreadingControl setMode=0	
+			Make/FREE/WAVE/N=(nlayers) ww
+			MultiThreadingControl setMode=0
 			MultiThread ww = ImageRemoveBackground3D_Worker(wRef, p, order, maskW)
-			MultiThreadingControl setMode=1	
+			MultiThreadingControl setMode=1
 			variable x0, y0, z0, dx, dy, dz
-			[x0, y0, z0, dx, dy, dz] = ATH_WaveOp#GetScalesP(wRef)			
+			[x0, y0, z0, dx, dy, dz] = ATH_WaveOp#GetScalesP(wRef)
 			Concatenate/O {ww}, $GetWavesDataFolder(wRef,2)
 			ATH_WaveOp#SetScalesP(wRef,x0, y0, z0, dx, dy, dz)
 			Note wRef, "\nImageRemoveBackground/P=" + num2str(order) + "\n" + maskNote
-			KillWaves ww					
 		elseif(layerN < nlayers)
 			// Code to replace plane in 3d wave
 			MatrixOP/FREE getLayer = layer(wRef, layerN)
@@ -1108,17 +1137,22 @@ static Function PixelateImage(WAVE wRef, variable nx, variable ny, [variable i16
 	endif
 	
 	if(WaveType(wRef) & 0x10 && ParamIsDefault(i16)) // If WaveType is 16-bit integer and not i16
-		Redimension/S wRef // 32-bit float
-	endif 
-	
+		Duplicate/FREE wRef, wFloatFREE // pixelate a 32-bit float copy, leave the source as it is
+		Redimension/S wFloatFREE
+		WAVE wSrc = wFloatFREE
+	else
+		WAVE wSrc = wRef
+	endif
+
 	DFREF saveDF = GetWavesDataFolderDFR(wRef)
 
 	string wnameStr = NameofWave(wRef) + "_" + num2str(nx) + "x" + num2str(ny) + "_px"
-	ImageInterpolate/PXSZ={nx, ny}/DEST=saveDF:$wnameStr Pixelate wRef
+	ImageInterpolate/PXSZ={nx, ny}/DEST=saveDF:$wnameStr Pixelate wSrc
 	string noteStr = "Source:" + GetWavesDataFolder(wRef, 2) + " . Dimensions:("+ num2str(DimSize(wRef,0))+ ", " + num2str(DimSize(wRef,1)) + ")" + \
 	".Pixelated factors:[" + num2str(nx) + ", " + num2str(ny) + "]\n" + note(wRef)
-	SetScale/P x, DimOffset(wRef,0), DimDelta(wRef,0)*nx,saveDF:$wnameStr
-	SetScale/P y, DimOffset(wRef,1), DimDelta(wRef,1)*ny,saveDF:$wnameStr
+	// A binned pixel sits at the centre of the source pixels it averages
+	SetScale/P x, DimOffset(wRef,0) + 0.5*(nx-1)*DimDelta(wRef,0), DimDelta(wRef,0)*nx,saveDF:$wnameStr
+	SetScale/P y, DimOffset(wRef,1) + 0.5*(ny-1)*DimDelta(wRef,1), DimDelta(wRef,1)*ny,saveDF:$wnameStr
 	Note saveDF:$wnameStr, noteStr
 	return 0
 End
@@ -1141,15 +1175,19 @@ static Function PixelateImageStack(WAVE wRef, variable nx, variable ny, variable
 	endif
 	
 	if(WaveType(wRef) & 0x10 && ParamIsDefault(i16)) // If WaveType is 16-bit integer and not i16
-		Redimension/S wRef // 32-bit float
+		Duplicate/FREE wRef, wFloatFREE // pixelate a 32-bit float copy, leave the source as it is
+		Redimension/S wFloatFREE
+		WAVE wSrc = wFloatFREE
+	else
+		WAVE wSrc = wRef
 	endif
-	DFREF saveDF = GetWavesDataFolderDFR(wRef) 
+	DFREF saveDF = GetWavesDataFolderDFR(wRef)
 	string wnameStr = NameofWave(wRef) + "_" + num2str(nx) + "x" + num2str(ny)
 	if(nz)
 		wnameStr += "x" + num2str(nz)
-		ImageInterpolate/PXSZ={nx, ny, nz}/DEST=saveDF:$wnameStr Pixelate wRef
+		ImageInterpolate/PXSZ={nx, ny, nz}/DEST=saveDF:$wnameStr Pixelate wSrc
 	else
-		ImageInterpolate/PXSZ={nx, ny}/DEST=saveDF:$wnameStr Pixelate wRef // Average only in rows/columns not layers!!!
+		ImageInterpolate/PXSZ={nx, ny}/DEST=saveDF:$wnameStr Pixelate wSrc // Average only in rows/columns not layers!!!
 	endif
 	string noteStr = "Source:" + GetWavesDataFolder(wRef, 2) + ". Source dimensions:("+ num2str(DimSize(wRef,0))+ ", " + num2str(DimSize(wRef,1)) + \
 	", " + num2str(DimSize(wRef,2)) + ")" +". Pixelated factors:[" + num2str(nx) + ", " + num2str(ny)
@@ -1158,10 +1196,11 @@ static Function PixelateImageStack(WAVE wRef, variable nx, variable ny, variable
 	else
 		noteStr += "]\n"+note(wRef)	
 	endif
-	SetScale/P x, DimOffset(wRef,0), DimDelta(wRef,0)*nx,saveDF:$wnameStr
-	SetScale/P y, DimOffset(wRef,1), DimDelta(wRef,1)*ny,saveDF:$wnameStr
+	// A binned pixel (or layer) sits at the centre of the source pixels it averages
+	SetScale/P x, DimOffset(wRef,0) + 0.5*(nx-1)*DimDelta(wRef,0), DimDelta(wRef,0)*nx,saveDF:$wnameStr
+	SetScale/P y, DimOffset(wRef,1) + 0.5*(ny-1)*DimDelta(wRef,1), DimDelta(wRef,1)*ny,saveDF:$wnameStr
 	if(nz)
-		SetScale/P z, DimOffset(wRef,2), DimDelta(wRef,2)*nz,saveDF:$wnameStr
+		SetScale/P z, DimOffset(wRef,2) + 0.5*(nz-1)*DimDelta(wRef,2), DimDelta(wRef,2)*nz,saveDF:$wnameStr
 	else
 		SetScale/P z, DimOffset(wRef,2), DimDelta(wRef,2),saveDF:$wnameStr // Keep the scale as is.
 	endif
@@ -1189,26 +1228,28 @@ static Function ImageFilter3D(WAVE wRef, string method, variable size, variable 
 		return -1
 	endif
 	variable nlayers = DimSize(wRef, 2)
-	Make/WAVE/N=(nlayers) ww	
+	Make/FREE/WAVE/N=(nlayers) ww
 	// Get the reference layer from the partitioned wave
 	// Release the threads.
-	MultiThreadingControl setMode=0	
+	MultiThreadingControl setMode=0
 	MultiThread ww = ImageFilter3D_Worker(wRef, p, method, size, passes)
-	MultiThreadingControl setMode=1	
+	MultiThreadingControl setMode=1
 	variable x0, y0, z0, dx, dy, dz
 	[x0, y0, z0, dx, dy, dz] = ATH_WaveOp#GetScalesP(wRef)
-	string noteStr = "Applied MatrixFilter/N="+num2str(size)+"/P="+num2str(passes)+ " " + method + " " + NameofWave(wRef)	
+	string noteStr = "Applied MatrixFilter/N="+num2str(size)+"/P="+num2str(passes)+ " " + method + " " + NameofWave(wRef)
+	string oldNoteStr = note(wRef) // Concatenate/O rebuilds the stack without its note
+	DFREF wDFR = GetWavesDataFolderDFR(wRef)
 	if(overwrite)
 		Concatenate/O {ww}, $GetWavesDataFolder(wRef,2)
 		WAVE wOut = $GetWavesDataFolder(wRef,2)
 	else
-		string newWaveNameStr = CreateDataObjectName(GetDataFolderDFR(), NameofWave(wRef) + "_filter", 1, 0, 1)
-		Concatenate/O {ww}, $(GetWavesDataFolder(wRef,1)+ newWaveNameStr)
-		WAVE wOut = $(GetWavesDataFolder(wRef,1)+ newWaveNameStr)
+		string newWaveNameStr = CreateDataObjectName(wDFR, NameofWave(wRef) + "_filter", 1, 0, 1)
+		Concatenate/O {ww}, wDFR:$newWaveNameStr
+		WAVE wOut = wDFR:$newWaveNameStr
 	endif
 	ATH_WaveOp#SetScalesP(wOut,x0, y0, z0, dx, dy, dz)
-	ATH_String#WaveLogging(wOut, noteStr, prepend=1)	
-	KillWaves ww
+	Note/K wOut, oldNoteStr
+	ATH_String#WaveLogging(wOut, noteStr, prepend=1)
 	return 0
 End
 
@@ -1249,45 +1290,52 @@ static Function FlattenImage3D(WAVE wRef, string method, string kind, variable s
 		return -1
 	endif
 	variable nlayers = DimSize(wRef, 2)
-	Make/WAVE/N=(nlayers) ww	
+	Make/FREE/WAVE/N=(nlayers) ww
 	// Get the reference layer from the partitioned wave
 	// Release the threads.
-	MultiThreadingControl setMode=0	
+	MultiThreadingControl setMode=0
 	MultiThread ww = FlattenImage3D_Worker(wRef, p, method, ikind, size, passes)
-	MultiThreadingControl setMode=1	
+	MultiThreadingControl setMode=1
 	variable x0, y0, z0, dx, dy, dz
 	[x0, y0, z0, dx, dy, dz] = ATH_WaveOp#GetScalesP(wRef)
+	string oldNoteStr = note(wRef) // Concatenate/O rebuilds the stack without its note
+	DFREF wDFR = GetWavesDataFolderDFR(wRef)
 	if(overwrite)
 		Concatenate/O {ww}, $GetWavesDataFolder(wRef,2)
 		WAVE wOut = $GetWavesDataFolder(wRef,2)
 	else
-		Concatenate/O {ww}, $(GetWavesDataFolder(wRef,2)+ "_flt")
-		WAVE wOut = $(GetWavesDataFolder(wRef,2)+ "_flt")
+		string newWaveNameStr = CreateDataObjectName(wDFR, NameofWave(wRef) + "_flt", 1, 0, 1)
+		Concatenate/O {ww}, wDFR:$newWaveNameStr
+		WAVE wOut = wDFR:$newWaveNameStr
 	endif
 	ATH_WaveOp#SetScalesP(wOut,x0, y0, z0, dx, dy, dz)
-	KillWaves ww
+	Note/K wOut, oldNoteStr
 	return 0
 End
 
-ThreadSafe static Function/WAVE FlattenImage3D_Worker(WAVE wRef, variable j, string method, 
+ThreadSafe static Function/WAVE FlattenImage3D_Worker(WAVE wRef, variable j, string method,
 						   variable kind, variable size, variable passes)
 	DFREF dfSav= GetDataFolderDFR()
 
 	// Create a free data folder and set it as the current data folder
 	SetDataFolder NewFreeDataFolder()
-	MatrixOP/FREE/O layerFree = layer(wRef, j)
-	MatrixFilter/N=(size)/P=(passes) $method layerFree
-	if(kind) // 1
-		WaveStats/Q/M=1 layerFree
-		layerFree = (layerFree-V_min)/(V_max-V_min)
-		WaveStats/Q/M=1 layerFree
-		MatrixOP/FREE/O layerFree = layerFree+V_avg*equal(layerFree,0)
-		MatrixOP/FREE fltWave = layer(wRef, j) / layerFree
-	else // 0
-		MatrixOP fltWave = layer(wRef, j) - layerFree		
-	// Restore the current data folder
+	// Work in floating point: integer layers can't hold the background or the result
+	if(WaveType(wRef) & 0x04)
+		MatrixOP/FREE/O srcFree = fp64(layer(wRef, j))
+	else
+		MatrixOP/FREE/O srcFree = fp32(layer(wRef, j))
 	endif
-	
+	Duplicate/FREE srcFree, layerFree
+	MatrixFilter/N=(size)/P=(passes) $method layerFree
+	if(kind) // 1, multiplicative: divide by the background scaled to unit mean
+		WaveStats/Q/M=1 layerFree
+		layerFree = layerFree[p][q] > 0 ? layerFree[p][q] / V_avg : NaN
+		MatrixOP/FREE fltWave = srcFree / layerFree
+	else // 0, additive
+		MatrixOP/FREE fltWave = srcFree - layerFree
+	endif
+
+	// Restore the current data folder
 	SetDataFolder dfSav
 
 	return fltWave		// Return a reference to the wave
@@ -1317,9 +1365,10 @@ static Function ImageWindow3D(WAVE wRef, string method)
 	endfor
 	ImageTransform/NP=(nlayers) stackImages $"getStacklayer_0"
 	WAVE M_Stack
-	// Restore scale here
+	// Restore scale and note here
 	CopyScales wRef, M_Stack
-	Duplicate/O M_Stack, saveDF:$NameofWave(wRef)		
+	Note/K M_Stack, note(wRef)
+	Duplicate/O M_Stack, wRef // overwrite the stack in its own data folder
 	SetDataFolder saveDF
 	return 0
 End
@@ -1467,6 +1516,9 @@ static Function ComputeImageZScore(Wave wRef, [string grfName])
 	string w_zcsr = CreateDataObjectName(dfr, basename, 1, 0 , 1)
 	Duplicate wRef, dfr:$w_zcsr
 	WAVE wz = dfr:$w_zcsr
+	if(!(WaveType(wz) & 0x06)) // integer copies can't hold z-scores
+		Redimension/S wz
+	endif
 	wz = (wRef - V_avg)/V_sdev
 	string noteStr = "Z-score of " + GetWavesDataFolder(wRef, 2) + "\nV_avg = " + num2str(V_avg)
 	noteStr += " , V_sdev = "+ num2str(V_sdev)
@@ -1528,34 +1580,45 @@ static Function/S MultiThreadLoess3D(WAVE wRef, variable npts,variable order, va
 				 variable extrapolate, variable robust, [variable overwrite])
 
 	if(!(WaveType(wRef) & 0x02 || WaveType(wRef) & 0x04))
-		Redimension/S wRef
+		if(overwrite)
+			Redimension/S wRef
+			WAVE wSrc = wRef
+		else // leave the source as it is
+			Duplicate/FREE wRef, wSrcFREE
+			Redimension/S wSrcFREE
+			WAVE wSrc = wSrcFREE
+		endif
+	else
+		WAVE wSrc = wRef
 	endif
-	
+
 	// Create a wave to hold wave references returned by DriftCorrelation_Worker.
 	variable numPlanes = DimSize(wRef,2)
-	Make/WAVE/N=(numPlanes) ww	
+	Make/FREE/WAVE/N=(numPlanes) ww
 	// Release the threads.
-	MultiThreadingControl setMode=0	
-	MultiThread ww = Loess3D_Worker(wRef, npts, order, passes, extrapolate, robust, p)
-	MultiThreadingControl setMode=1	
+	MultiThreadingControl setMode=0
+	MultiThread ww = Loess3D_Worker(wSrc, npts, order, passes, extrapolate, robust, p)
+	MultiThreadingControl setMode=1
 	// At this point, ww holds wave references to numplanes free waves
 	// created by DriftCorrelation_Worker.
 	// So, now repack all layers.
+	variable x0, y0, z0, dx, dy, dz
+	[x0, y0, z0, dx, dy, dz] = ATH_WaveOp#GetScalesP(wRef)
 	string wRefNote = note(wRef), returnWave
 	if(overwrite)
 		returnWave = GetWavesDataFolder(wRef,2)
 		Concatenate/O {ww}, $returnWave
-		Note $returnWave, wRefNote
+		WAVE wOut = $returnWave
 	else
-		string waveNameStr = CreateDataObjectName(currDF, NameOfWave(wRef)+"_loess", 1, 0, 1)
-		returnWave = GetWavesDataFolder($waveNameStr,2)
-		Concatenate {ww}, $returnWave
-		Note $returnWave, wRefNote
+		DFREF wDFR = GetWavesDataFolderDFR(wRef)
+		string waveNameStr = CreateDataObjectName(wDFR, NameOfWave(wRef)+"_loess", 1, 0, 1)
+		Concatenate {ww}, wDFR:$waveNameStr
+		WAVE wOut = wDFR:$waveNameStr
+		returnWave = GetWavesDataFolder(wOut,2)
 	endif
-	// ww holds references to the free waves. By killing ww, we kill
-	// the last reference to the free waves which causes them to be
-	// automatically deleted.	
-	KillWaves ww
+	ATH_WaveOp#SetScalesP(wOut, x0, y0, z0, dx, dy, dz)
+	Note wOut, wRefNote
+	// ww is a free wave: the layers it holds are released with it.
 	return returnWave
 End
 

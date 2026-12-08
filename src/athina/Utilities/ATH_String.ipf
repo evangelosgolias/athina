@@ -126,7 +126,7 @@ End
 static Function isLiberalQ(string str)
 	// Checks if a string is liberal.
 	// Returns 0 for empty string
-	string regex = "^[a-zA-Z]{1}[a-zA-Z0-9_]+$"
+	string regex = "^[a-zA-Z][a-zA-Z0-9_]*$" // one-letter names are standard too
 	if(GrepString(str, regex) || !strlen(str))
 		return 0
 	else
@@ -700,7 +700,21 @@ static Function UpdateStackWaveNote(WAVE wRef, int op, [string rangeStr, string 
 	"([\s\S]*?(?=\*--------------------------\*(?:\r?\n|\r|\n)?))(\*--------------------------\*(?:\r?\n|\r|\n)*)([\s\S]*$)"
 	string strBefore, dump0, waveListStr, dump1, strAfter, buffer = ""
 	SplitString/E=regex noteStr, strBefore, dump0, waveListStr, dump1, strAfter
-	waveListStr = ATH_String#RemoveIndexKeysFromList(waveListStr, keySep=">", listSep="\n")	
+	if(V_flag < 5) // The note has no "---* Stacked waves *---" block (e.g. stacks loaded from .dat files)
+		if(op == 0) // nothing to extract: leave the note as it is
+			return 0
+		elseif(op == 1 || op == 2) // nothing to update: keep (or put back) the note
+			Note/K wRef, noteStr
+			return 0
+		endif
+		strBefore = noteStr // keep the note and append a new block
+		if(strlen(strBefore) && cmpstr(strBefore[strlen(strBefore)-1], "\n"))
+			strBefore += "\n"
+		endif
+		strAfter = ""
+		waveListStr = ""
+	endif
+	waveListStr = ATH_String#RemoveIndexKeysFromList(waveListStr, keySep=">", listSep="\n")
 	variable i
 	switch(op)
 		case 0: // Extract a range
