@@ -60,7 +60,7 @@ static Function MainMenu()
 	WAVE imgWaveRef = ImageNameToWaveRef("", imgNameTopGraphStr) // full path of wave
 	string LinkedPlotStr = GetUserData(winNameStr, "", "ATH_LinkedWiniXPSPP")
 	if(strlen(LinkedPlotStr))
-		DoWindow/F LinkedPlotStr
+		DoWindow/F $LinkedPlotStr
 		return 0
 	endif
 	DFREF dfr = InitialiseFolder(winNameStr)
@@ -627,6 +627,10 @@ static Function RestoreDefaultSettings(STRUCT WMButtonAction &B_Struct): ButtonC
 			Hx = Hx0
 			Hy = Hy0
 			epp = epp0
+			NVAR/Z Wf = dfr:gATH_Wf // restore the saved work function too
+			if(NVAR_Exists(Wf) && NVAR_Exists(Wf0) && Wf0 > 0)
+				Wf = Wf0
+			endif
 			Cursor/K/W=$parentWindow G
 			Cursor/K/W=$parentWindow H
 			Button SetCursorsGH fcolor=(0,65535,0), win=$B_Struct.win
@@ -721,7 +725,9 @@ static Function ShowProfileWidth(STRUCT WMButtonAction &B_Struct): ButtonControl
 		case 3: // "mouse up outside button"
 			SetDrawLayer/W=$WindowNameStr ProgFront
 			DrawAction/W=$WindowNameStr getgroup = iXPSWidth
-			DrawAction/W=$WindowNameStr delete = V_startPos, V_endPos
+			if(V_flag) // only if the group exists
+				DrawAction/W=$WindowNameStr delete = V_startPos, V_endPos
+			endif
 			break
 	endswitch
 End
@@ -883,8 +889,9 @@ static Function SetCursorsGH(STRUCT WMButtonAction &B_Struct): ButtonControl)
 				Button SaveCursorPositions, disable = 0, win=$B_Struct.win
 				CursorGHSwitch = 1
 			else
-				Cursor/W=$parentWindow/I/C=(0,65535,0, 30000)/H=1/P/N=1 G $imgNameTopGraphStr Gx, Gy
-				Cursor/W=$parentWindow/I/C=(0,65535,0, 65535)/H=1/P/N=1 H $imgNameTopGraphStr Hx, Hy
+				// Gx, Gy, Hx, Hy are axis values (hcsr/vcsr): no /P
+				Cursor/W=$parentWindow/I/C=(0,65535,0, 30000)/H=1/N=1 G $imgNameTopGraphStr Gx, Gy
+				Cursor/W=$parentWindow/I/C=(0,65535,0, 65535)/H=1/N=1 H $imgNameTopGraphStr Hx, Hy
 				SetDrawLayer/W=$parentWindow Overlay
 				DrawAction/W=$parentWindow delete
 				Button SetCursorsGH fcolor=(65535,0,0)
@@ -1024,7 +1031,8 @@ static Function GetProfileUsingDefaults(WAVE wRef, [variable BEscaleQ])
 	NVAR/Z Hx0 = dfr0:gATH_Hx0, Hy0 = dfr0:gATH_Hy0, Wf0 = dfr0:gATH_Wf0
 	NVAR/Z epp0 = dfr0:gATH_epp0, linepx0 = dfr0:gATH_linepx0
 
-	if(!NVAR_Exists(Gx0))
+	if(!NVAR_Exists(Gx0) || !NVAR_Exists(epp0) || epp0 == 0)
+		print "Extract XPS profile: save the iXPS settings first (Save settings)."
 		return 1
 	endif
 	variable dx = DimDelta(wRef,0)
@@ -1054,7 +1062,7 @@ static Function GetProfileUsingDefaults(WAVE wRef, [variable BEscaleQ])
 	endif
 	string recreateDrawStr
 	sprintf recreateDrawStr, "XPS profile using saved settings.\npathName:%s\nCursor G:%d,%d\nCursor H:%d,%d\nCursor E:%d,%d\nCursor F:%d,%d\nWidth(px):%d\nSTV(V):%.2f\n" + \
-	"hv(eV):%.2f\nWf(eV):%.2f\nEPP(eV/px):%.8f", GetWavesDataFolder(wRef, 2), C1x0, C1y0, C2x0, C2y0, Gx0, Gy0, Hx0, Hy0, profileWidth0, stv, hv, Wf0, epp0
+	"hv(eV):%.2f\nWf(eV):%.2f\nEPP(eV/px):%.8f", GetWavesDataFolder(wRef, 2), Gx0, Gy0, Hx0, Hy0, C1x0, C1y0, C2x0, C2y0, profileWidth0, stv, hv, Wf0, epp0 // G, H, E, F as in the format
 	Note dfr:$saveWaveNameStr, recreateDrawStr
 	return 0
 End

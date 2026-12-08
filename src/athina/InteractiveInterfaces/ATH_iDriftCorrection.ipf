@@ -73,9 +73,9 @@ static Function CreatePanel()
 
 	string axisX, axisY
 	[axisX, axisY] = ATH_Graph#GetAxes(grfName=winNameStr)
-	GetAxis/Q $axisX
+	GetAxis/W=$winNameStr/Q $axisX
 	variable midX = 0.5 * (V_min + V_max)
-	GetAxis/Q $axisY
+	GetAxis/W=$winNameStr/Q $axisY
 	variable midY = 0.5 * (V_min + V_max)
 	// When autoscaled then SETAXISCMD is SetAxis/A
 	if(numtype(midX)) // if NaN
@@ -178,6 +178,7 @@ static Function CreatePanel()
 	NVAR/SDFR=dfr gATH_w3dnlayers
 	if(!gATH_w3dnlayers)
 		ModifyControlList ControlNameList(pnlNameStr, ";", "*3D") disable = 2
+		ModifyControlList "FirstL;LastL;LinearDC;FastMode" win=$pnlNameStr, disable = 2 // stack-only controls
 	endif
 	//Tranfer info re dfr to controls
 	SetWindow $winNameStr#iDriftCorrection userdata(ATH_iImgAlignFolder) = "root:Packages:ATH_DataFolder:InteractiveDriftCorrection:" + winNameStr
@@ -219,7 +220,7 @@ static Function GraphHookFunction(STRUCT WMWinHookStruct &s) // Cleanup when gra
 		ATH_Display#Append3DImageSlider()
 	endif
 	
-	if(gATH_FastMode && s.specialKeyCode)
+	if(gATH_FastMode && s.specialKeyCode && NVAR_Exists(gLayer))
 		if((s.specialKeyCode == 203 ||s.specialKeyCode == 101 || s.specialKeyCode == 102) && gLayer < gATH_w3dnlayers-1) // backtab (shift + tab) right or up
 			gLayer+=1
 		elseif((s.specialKeyCode == 100 || s.specialKeyCode == 103) && gLayer) // left or down
@@ -240,12 +241,20 @@ static Function GraphHookFunction(STRUCT WMWinHookStruct &s) // Cleanup when gra
 			break
 		case 2: // Kill the window
 			Cursor/K I
+			// Closing the image window (not the panel) must also put back the note and scaling
+			SVAR/Z/SDFR=dfr gATH_w3dNoteStr
+			if(WaveExists(w3dRef) && SVAR_Exists(gATH_w3dNoteStr))
+				Note/K w3dRef, gATH_w3dNoteStr
+			endif
+			if(WaveExists(w3dRef) && WaveExists(w3dBackUpRef))
+				CopyScales/I w3dBackUpRef, w3dRef
+			endif
 			KillDataFolder/Z dfr
 			SetWindow $s.winName, hook(iDriftWindowHook) = $""
 			hookresult = 1
 			break
 		case 5:
-			if(gATH_FastMode && s.eventMod==2 && gLayer < gATH_w3dnlayers && !numtype(gATH_AnchorPositionX)) //if SHIFT is pressed and Fast Mode is on
+			if(gATH_FastMode && s.eventMod==2 && NVAR_Exists(gLayer) && gLayer < gATH_w3dnlayers && !numtype(gATH_AnchorPositionX)) //if SHIFT is pressed and Fast Mode is on
 				dx = (gATH_AnchorPositionX - AxisValFromPixel(gATH_WindowNameStr, "top", s.mouseLoc.h))/gATH_dx
 				dy = (gATH_AnchorPositionY - AxisValFromPixel(gATH_WindowNameStr, "left", s.mouseLoc.v))/gATH_dy
 				if(!gATH_SubPixelMode)
@@ -268,6 +277,9 @@ static Function GraphHookFunction(STRUCT WMWinHookStruct &s) // Cleanup when gra
 			gATH_CursorPositionY = vcsr(I, gATH_WindowNameStr)
 			break
 		case 22: // mouse wheel
+				if(!NVAR_Exists(gLayer) || !gATH_w3dnlayers) // 2D image: no layers
+					break
+				endif
 				gLayer += s.WheelDy
 				if(gLayer < 0)
 					gLayer = 0
@@ -340,10 +352,12 @@ static Function SetAnchorCursorButton(STRUCT WMButtonAction &B_Struct): ButtonCo
 			DrawTheRefCross(w3dRef, gATH_AnchorPositionX, gATH_AnchorPositionY, grfName=B_Struct.win)
 			Button SetAnchorCursor fColor=(3,52428,1),valueColor=(0,0,0), win=$B_Struct.win
 			if(!numtype(gATH_AnchorPositionX))
-				CheckBox FastMode, win = $B_Struct.win,disable = 0
 				Button DriftImage, win=$B_Struct.win,disable = 0
-				Button CascadeDrift3D, win=$B_Struct.win,disable = 0
-				Button SelectedLayersDrift3D,win=$B_Struct.win,disable = 0
+				if(DimSize(w3dRef, 2)) // stack-only controls
+					CheckBox FastMode, win = $B_Struct.win,disable = 0
+					Button CascadeDrift3D, win=$B_Struct.win,disable = 0
+					Button SelectedLayersDrift3D,win=$B_Struct.win,disable = 0
+				endif
 				Button SaveReferenceCoordB,win=$B_Struct.win,disable = 0
 				Button SetAnchorCursor,valueColor=(1,26214,0),title="Anchor is set",win=$B_Struct.win
 				if(NVAR_Exists(gATH_SavedRefRelCoordX))
@@ -619,7 +633,6 @@ static Function DriftSelectedLayers3DWaveButton(STRUCT WMButtonAction &B_Struct)
 			NVAR/SDFR=dfr gATH_CursorPositionX, gATH_CursorPositionY
 			NVAR/SDFR=dfr gATH_dx, gATH_dy, gATH_SubPixelMode
 			NVAR/Z gLayer = root:Packages:ATH_DataFolder:W3DImageSlider:$(gATH_WindowNameStr):gLayer
-			SetDataFolder dfr
 			gATH_CursorPositionX = hcsr(I, gATH_WindowNameStr)
 			gATH_CursorPositionY = vcsr(I, gATH_WindowNameStr)
 			variable dx = (gATH_AnchorPositionX - gATH_CursorPositionX)/gATH_dx
@@ -631,9 +644,11 @@ static Function DriftSelectedLayers3DWaveButton(STRUCT WMButtonAction &B_Struct)
 			string sval1, sval2, separatorStr
 			SplitString/E="\s*([0-9]+)\s*(-|,)\s*([0-9]+)" rangeStr, sval1, separatorStr, sval2
 			variable val1 = str2num(sval1), val2 = str2num(sval2)
-			if(val1 < 0 || val1 > val2 || val2 > lastlayerN || (val1==0 && val2==lastlayerN))
+			if(numtype(val1) || numtype(val2) || val1 < 0 || val1 > val2 || val2 > lastlayerN || (val1==0 && val2==lastlayerN))
+				print "Drift N layers: give a range such as 4-12 inside the stack (not the whole stack)."
 				return -1
 			endif
+			SetDataFolder dfr // M_Affine is made here; the folder is restored at the end
 			if(val1==0)
 				Duplicate/FREE/RMD=[][][0, val2] w3dRef, waveFreeToAffine
 				Duplicate/FREE/RMD=[][][val2+1, lastlayerN] w3dRef, waveFree1
@@ -685,15 +700,15 @@ static Function CascadeDrift3DWaveButton(STRUCT WMButtonAction &B_Struct): Butto
 			NVAR/SDFR=dfr gATH_dy
 			NVAR/SDFR=dfr gATH_SubPixelMode
 			NVAR/Z gLayer = root:Packages:ATH_DataFolder:W3DImageSlider:$(gATH_WindowNameStr):gLayer // Do not use /Z here.
-			SetDataFolder dfr
 			if(gATH_AnchorPositionX < 0 || gATH_AnchorPositionY < 0)
 				print "You have first to set a reference position (anchor)"
 			endif
 			variable nlayers = DimSize(w3dRef, 2)
-			if(gLayer==0 || gLayer == nlayers)
+			if(!NVAR_Exists(gLayer) || gLayer==0 || gLayer == nlayers)
 				hookresult =  1
 				return hookresult
 			endif
+			SetDataFolder dfr // M_ReducedWave and M_Affine are made here; the folder is restored below
 			gATH_CursorPositionX = hcsr(I, gATH_WindowNameStr)
 			gATH_CursorPositionY = vcsr(I, gATH_WindowNameStr)
 			variable dx = (gATH_AnchorPositionX - gATH_CursorPositionX)/gATH_dx
@@ -758,9 +773,9 @@ static Function FastModeCheckbox(STRUCT WMCheckboxAction& cb) : CheckBoxControl
 			// Copy code here
 		 	string axisX, axisY
 			[axisX, axisY] = ATH_Graph#GetAxes(grfName=gATH_WindowNameStr)
-			GetAxis/Q $axisX
+			GetAxis/W=$gATH_WindowNameStr/Q $axisX
 			variable midX = 0.5 * (V_min + V_max)
-			GetAxis/Q $axisY
+			GetAxis/W=$gATH_WindowNameStr/Q $axisY
 			variable midY = 0.5 * (V_min + V_max)
 			if(numtype(midX)) // If we have a Nan!
 				Cursor/W=$gATH_WindowNameStr/I/F/L=0/H=1/C=(1,65535,33232)/S=2/P I $gATH_imgNameTopWindowStr 0.5, 0.5
@@ -769,12 +784,16 @@ static Function FastModeCheckbox(STRUCT WMCheckboxAction& cb) : CheckBoxControl
 			endif
 			if(!numtype(gATH_AnchorPositionX))
 				Button DriftImage, win=$cb.win, disable = 0
-				Button CascadeDrift3D, win=$cb.win, disable = 0
-				Button SelectedLayersDrift3D, win=$cb.win,  disable = 0
+				if(DimSize(w3dRef, 2)) // stack-only buttons
+					Button CascadeDrift3D, win=$cb.win, disable = 0
+					Button SelectedLayersDrift3D, win=$cb.win,  disable = 0
+				endif
 			endif
-			Button FirstL, win=$cb.win, disable = 0
-			Button LastL, win=$cb.win,  disable = 0
-			Button LinearDC, win=$cb.win, disable = 0
+			if(DimSize(w3dRef, 2)) // stack-only buttons
+				Button FirstL, win=$cb.win, disable = 0
+				Button LastL, win=$cb.win,  disable = 0
+				Button LinearDC, win=$cb.win, disable = 0
+			endif
 			hookresult = 1
 			break
 	endswitch

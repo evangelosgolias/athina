@@ -94,20 +94,19 @@ static Function MainMenu()
 	string folderNameStr = CreateDataObjectName(dfr, "iOP_DF",11, 0, 1)
 	DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF("root:Packages:ATH_DataFolder:iImgOps:" + folderNameStr)
 	
-	if(WaveType($wave1NameStr) & 0x10) // If WORD (int16)
-		Redimension/S $wave1NameStr
-	endif
-	
-	if(WaveType($wave2NameStr) & 0x10) // If WORD (int16)
-		Redimension/S $wave2NameStr
-	endif	
-	
 	Duplicate/O $wave1NameStr, dfr:w1
 	Duplicate/O $wave2NameStr, dfr:w2, dfr:w2_undo,  dfr:wOpResult, dfr:wSecOpResult
 	//Wave references
 	WAVE w1 = dfr:w1
 	WAVE w2 = dfr:w2	
 	WAVE wOpResult = dfr:wOpResult
+	// Work in floating point on the copies; the source images are left as they are
+	if(!(WaveType(w1) & 0x06))
+		Redimension/S w1
+	endif
+	if(!(WaveType(w2) & 0x06))
+		Redimension/S w2, dfr:w2_undo, dfr:wOpResult, dfr:wSecOpResult
+	endif
 	// Set global variables
 	variable/G dfr:gATH_driftStep = 1
 	variable/G dfr:gATH_dx = 0	

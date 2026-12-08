@@ -251,7 +251,7 @@ static Function/S GenerateBackground(s, inwave, backwave, [from, to])
 					endif
 				endfor
 				
-				notestr += "\rpoly. degree = "+num2str(s.polyDegree)
+				notestr += "\rpoly. degree = "+num2str(s.polyDegree-1) // s.polyDegree is the number of terms
 				for (i = 0; i < s.polyDegree; i += 1)
 					notestr += "\rC"+num2str(i)+" = "+num2str(result[i])+" ± "+num2str(psigma[i])
 				endfor
@@ -270,7 +270,7 @@ static Function/S GenerateBackground(s, inwave, backwave, [from, to])
 			do
 				Difference = inwave - PrevShirley												// data minus constant background and previous Shirley iteration
 				MatrixOP/O Difference = replaceNaNs(Difference,0)								// make sure there are no NaNs which disturb the sum later
-				Variable KFactor = abs(Up-Down) / area(Difference,from,to)						// Shirley scale factor
+				Variable KFactor = (Up-Down) / area(Difference,from,to)						// Shirley scale factor (signed: the background must reach Up at P1)
 				backwave[P1,P2] = KFactor*area(Difference,pnt2x(backwave,p),to)	+ Down			// Shirley background calculation
 				MatrixOP/free Rest = abs(sum(PrevShirley - backwave))							// difference between the backgrounds before and after the current iteration
 				i += 1
@@ -280,7 +280,7 @@ static Function/S GenerateBackground(s, inwave, backwave, [from, to])
 					break
 				endif
 				PrevShirley = backwave															// save for next iteration
-			while (Rest[0] > kConvergelimit*Up && i < kMaxIterations)
+			while (Rest[0] > kConvergelimit*max(abs(Up),abs(Down)) && i < kMaxIterations) // works for Up <= 0 too
 			message += "Iterations: "+ num2str(i)
 			notestr += "\rfollow data = "+SelectString(s.followData,"no","yes")
 			notestr += "\rsmoothing = "+num2str(s.smoothData)

@@ -1083,14 +1083,15 @@ Function/S CoreLevelsInEnergyRange(variable Elow, variable Ehigh,
 			kkmax = DimSize(wRefA, 1)
 			for(kk=0;kk<kkmax;kk++)
 				energyAuger = wRefA[%$elem][kk]
+				if(energyAuger == 0) // zero padding: no more transitions for this element
+					break
+				endif
 				if(!KE) // Auger data are in KE
 					energyAuger = (hv - energyAuger - wf) > 0 ? (hv - energyAuger - wf) : 0
 				endif
+				// List every transition inside the range: one outside it must not end the loop
 				if(energyAuger && !(energyAuger < Elow || energyAuger > Ehigh || (hv <= (wf+energyAuger))))
 					strBufferAuger += "{"+TrimString(wRefT[%$elem][kk])+"} " + num2str(energyAuger) + " eV, "
-				else
-					strBufferAuger = RemoveEnding(strBufferAuger, ", ")
-					break
 				endif
 			endfor
 		endif
@@ -1159,7 +1160,7 @@ static Function ShowNotebookCoreLevelsInEnergyRange(variable Elow, variable Ehig
 	if(KE && hv > wf)
 		infoStr = "Energy Scale: KE (eV)," +  "Energy Range (eV) = ["+num2str(Elow)+","+num2str(Ehigh)+"], "
 		infoStr += "hv = " + num2str(hv) +" eV, Wf = " + num2str(wf) + " eV.\n\n"
-	elseif(!KE && hv > wf)
+	elseif(!KE && hv <= wf) // hv <= wf lists every core level, unfiltered
 		infoStr = "Energy Scale: BE (eV), Full Energy Range.\n\n"
 	else
 		infoStr = "Energy Scale: BE (eV), Energy Range = ["+num2str(Elow)+", "+num2str(Ehigh)+"].\n\n"

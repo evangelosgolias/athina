@@ -91,20 +91,20 @@ static Function MenuLaunch()
 	string folderNameStr = CreateDataObjectName(dfr, "iXMCD_DF",11, 0, 0)
 	DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF("root:Packages:ATH_DataFolder:InteractiveXMCD:" + folderNameStr)
 	
-	if(WaveType($wave1NameStr) & 0x10) // If WORD (int16)
-		Redimension/S $wave1NameStr
-	endif
-	
-	if(WaveType($wave2NameStr) & 0x10) // If WORD (int16)
-		Redimension/S $wave2NameStr
-	endif	
-	
 	Duplicate/O $wave1NameStr, dfr:wImg1
 	Duplicate/O $wave2NameStr, dfr:wImg2, dfr:wimg2_undo, dfr:wXMCD
 	//Wave references
 	WAVE wImg1 = dfr:wImg1
 	WAVE wImg2 = dfr:wImg2	
 	WAVE wXMCD = dfr:wXMCD
+	// Work in floating point on the copies (any integer type), leave the source images as they are.
+	// An integer wXMCD would store the XMCD, |value| < 1, as 0.
+	if(!(WaveType(wImg1) & 0x06))
+		Redimension/S wImg1
+	endif
+	if(!(WaveType(wImg2) & 0x06))
+		Redimension/S wImg2, dfr:wimg2_undo, wXMCD
+	endif
 	// Set global variables
 	variable/G dfr:gATH_driftStep = 1, dfr:gATH_dx = 0, dfr:gATH_dy = 0
 	variable/G dfr:gATH_left, dfr:gATH_right, dfr:gATH_top, dfr:gATH_bottom, dfr:gATH_ratio

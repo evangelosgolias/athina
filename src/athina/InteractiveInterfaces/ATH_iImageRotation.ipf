@@ -113,7 +113,7 @@ End
 /// @returns Igor callback status; nonzero indicates that the event was handled.
 static Function FlipRowsCheckBox(STRUCT WMCheckboxAction& cb) : CheckBoxControl
 	DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF(GetUserData(cb.win, "", "ATH_iRotateFolder"))
-	NVAR/SDFR=dfr gATH_FlipCols
+	NVAR/SDFR=dfr gATH_FlipCols, gATH_Angle
 	SVAR/SDFR=dfr gATH_wPathname, gATH_wBackupPathNameStr
 	WAVE wRef = $gATH_wPathname
 	WAVE wRefbck = $gATH_wBackupPathNameStr
@@ -126,12 +126,12 @@ static Function FlipRowsCheckBox(STRUCT WMCheckboxAction& cb) : CheckBoxControl
 		case 1:
 			gATH_FlipCols = 1
 			CheckBox FlipRowsCB fColor=(2,39321,1), win=$cb.win
-			ImageTransform flipCols wRef
+			ImageRestoreAndRotate(wRefbck, wRef, gATH_Angle, flipY = gATH_FlipCols) // flip, then rotate, as the slider does
 			break
 		case 0:
 			gATH_FlipCols = 0
 			CheckBox FlipRowsCB,fcolor=(65535,0,0), win=$cb.win
-			ImageTransform flipCols wRef
+			ImageRestoreAndRotate(wRefbck, wRef, gATH_Angle, flipY = gATH_FlipCols)
 			break
 	endswitch
 	return 0
@@ -285,6 +285,10 @@ static Function iRotButton(STRUCT WMButtonAction &ba) : ButtonControl
 				endif
 				Note wRef, noteStr
 				Duplicate/O wRef, wRefbck
+				// The overwritten image is the new starting point: reset the angle and the flip
+				gATH_Angle = 0
+				gATH_FlipCols = 0
+				CheckBox FlipRowsCB,fcolor=(65535,0,0),value=0,win=$ba.win
 				Button RestoreImageRotB, win=$ba.win, fColor=(65535,0,0), disable=2, title = "Restore", fstyle=16
 				ControlUpdate/W=$ba.win RestoreImageRotB
 			endif
@@ -312,7 +316,7 @@ static Function ImageRestoreAndRotate(WAVE source, WAVE dest, variable angle, [i
 	/// Rotate dest, restore source
 	Duplicate/O source, dest
 	if(flipY)
-		ImageTransform flipCols dest
+		ATH_ImgOp#FlipColsAllLayers(dest) // every layer of a stack
 	endif
 	ImageRotate/Q/O/A=(-angle)/E=0 dest
 	return 0
