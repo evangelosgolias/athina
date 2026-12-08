@@ -71,7 +71,7 @@ starts.
 
 ### Option 2: Manually load athina
 
-1.  Copy the `athinaStartUp.ipf` file to:
+1.  Copy the `AthinaStartUp.ipf` file to:
 
 **Windows**
 
@@ -91,7 +91,7 @@ starts.
 
     /Users/UserName/Documents/WaveMetrics/Igor Pro 9 User Files/User Procedures
 
-Load **athina** from Macros menu as "Macros > Load athina". 
+Load **athina** from Macros menu as "Macros > Launch athina". 
 Once loaded, the software can be unloaded as "Macros > Unload athina". 
 
 ## Demo

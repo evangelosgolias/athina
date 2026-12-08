@@ -58,9 +58,9 @@ End
 static Function GetEFermi(string basePathStr, [variable sc])
 	// Where is Efermi
 	// sc = 1 to select E-fermi from sc calculation step
-	variable selection = ParamIsDefault(sc) ? 1 : 0
-	string dosStr = StringFromList(selection, "electron_dos;electron_dos_kpoints_opt")
-	string pathStr = basePathStr + "electron_dos"
+	sc = ParamIsDefault(sc) ? 1 : sc // default: the sc step, as before
+	string dosStr = SelectString(sc, "electron_dos_kpoints_opt", "electron_dos")
+	string pathStr = basePathStr + dosStr
 	DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF(pathStr)
 	WAVE/SDFR=dfr efermi
 	return efermi[0]
@@ -70,7 +70,7 @@ static Function PlotBandStructure(WAVE bw, [WAVE kw, string tracename, string gr
 	// bw - Eigevalues 3d wave, one row as imported from .h5 file
 	// kw - kpoints 1d wave
 	// Eigenvalues have bands at cols!
-	variable nbands = DimSize(bw, 1), i
+	variable nbands = DimSize(bw, 2), i // the traces bw[0][][i] run over the layers (bands)
 	string cmd	
 	// Set the kw if set using UserData	
 	if(ParamIsDefault(grfName))
@@ -165,12 +165,12 @@ static Function SumAllOrbitalsAndAtoms(WAVE w4D)
 	DFREF dfr = GetWavesDataFolderDFR(w4D)
 	DFREF saveDF = GetDataFolderDFR()
 	SetDataFolder dfr
-	variable orb = DimSize(w4D, 2)
+	variable nChunks = max(1, DimSize(w4D, 3)) // atoms: chunk() takes the 4th dimension
 	MatrixOP $(NameOfWave(w4D) + "_tot") = layer(w4D, 0)
 	WAVE wRef = $(NameOfWave(w4D) + "_tot")
 	wRef = 0
 	variable i
-	for(i = 0; i < orb; i++)
+	for(i = 0; i < nChunks; i++)
 		MatrixOP/FREE/O getFREEChuck = Chunk(w4D, i)
 		MatrixOP/FREE/O FreeSumBeams = SumBeams(getFREEChuck)
 		wRef += FreeSumBeams
@@ -264,8 +264,8 @@ static Function ProjectedBandStructure(WAVE wRef, WAVE wProj, [string tracename,
 	revcmap = ParamIsDefault(revcmap) ? 0 : revcmap	
 	cl = ParamIsDefault(cl) ? 0 : cl
 	ch = ParamIsDefault(ch) ? 1 : ch
-	ml = ParamIsDefault(cl) ? 0 : ml
-	mh = ParamIsDefault(ch) ? 5 : mh		
+	ml = ParamIsDefault(ml) ? 0 : ml
+	mh = ParamIsDefault(mh) ? 5 : mh		
 	if(ParamIsDefault(cmap))
 		cmap = "Spectrum"
 	endif

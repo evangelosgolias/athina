@@ -17,7 +17,8 @@ Function ATH_AthinaLauncher()
 		Execute/P "INSERTINCLUDE \"ATH_Dialog\""
 		Execute/P "INSERTINCLUDE \"ATH_Launch\""
 		Execute/P "INSERTINCLUDE \"ATH_Menus\""
-		Execute/P "INSERTINCLUDE \"ATH_MAXPEEM\""
+		Execute/P "INSERTINCLUDE \"ATH_Beamtime\"" // the file; ATH_MAXPEEM is its module name
+		Execute/P "INSERTINCLUDE \"ATH_Asylum\""
 		Execute/P "INSERTINCLUDE \"ATH_HDF5\""
 		Execute/P "INSERTINCLUDE \"ATH_LoadImg\""
 		Execute/P "INSERTINCLUDE \"ATH_LoadUview\""
@@ -69,7 +70,8 @@ Function ATH_AthinaLauncher()
 		Execute/P "DELETEINCLUDE \"ATH_Dialog\""
 		Execute/P "DELETEINCLUDE \"ATH_Launch\""
 		Execute/P "DELETEINCLUDE \"ATH_Menus\""
-		Execute/P "DELETEINCLUDE \"ATH_MAXPEEM\""
+		Execute/P "DELETEINCLUDE \"ATH_Beamtime\"" // the file; ATH_MAXPEEM is its module name
+		Execute/P "DELETEINCLUDE \"ATH_Asylum\""
 		Execute/P "DELETEINCLUDE \"ATH_HDF5\""
 		Execute/P "DELETEINCLUDE \"ATH_LoadImg\""
 		Execute/P "DELETEINCLUDE \"ATH_LoadUview\""

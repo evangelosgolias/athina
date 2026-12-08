@@ -131,7 +131,7 @@ static Function Loadtiffs([int numImages, int displayImg, int stack3d])
 	displayImg = ParamIsDefault(displayImg) ? 0: displayImg
 	stack3d = ParamIsDefault(stack3d) ? 0: stack3d
 	
-	variable numRef, Nx, imgN
+	variable numRef, Nx, imgN, Nx0 = 0
 	string separatorchar = ":"
 	string fileFilters = "TVIPS tiff File (*.tif):.tif;"
 	fileFilters += "All Files:.*;"
@@ -154,19 +154,27 @@ static Function Loadtiffs([int numImages, int displayImg, int stack3d])
 	for(i = 0; i < numImages; i++)
 		filepath = StringFromList(i, loadFiles, "\r")
 		filename = ParseFilePath(3, filepath, separatorchar, 0, 0)
-		if(stack3d)
-			waveNameStr += filename + ";"
-		else
-			waveNameStr = filename
-		endif
 		ImageLoad/T=tiff/N=$filename/Q filepath
-		WAVE wRef = $filename
+		WAVE wRef = $StringFromList(0, S_waveNames) // the name actually used: a suffix is added if filename exists
+		if(stack3d)
+			waveNameStr += NameOfWave(wRef) + ";"
+		else
+			waveNameStr = NameOfWave(wRef)
+		endif
 		Nx = DimSize(wRef, 0)
 		imgN = DimSize(wRef, 1)/Nx
 		if(imgN==1)
 			Redimension/E=1/N=(Nx,Nx) wRef
 		else
 			Redimension/E=1/N=(Nx,Nx,imgN) wRef
+		endif
+		if(stack3d) // Concatenate needs images of one size
+			if(i == 0)
+				Nx0 = Nx
+			elseif(Nx != Nx0)
+				SetDataFolder saveDF
+				Abort "Cannot stack: " + filename + " is not the size of the first image."
+			endif
 		endif
 		noteStr += filename + "(" + num2str(imgN) +");"
 	endfor
@@ -310,6 +318,7 @@ static Function/S PEEM3File(string filepathStr, [variable mkdir])
 		endif
 	endfor
 
+	Close numRef // everything has been read
 	WAVE/Z DATA, DIMX, DIMY
 	Redimension/N=(DIMX[0],DIMY[0]) DATA
 	Note DATA, tagsStrData
@@ -361,6 +370,12 @@ static Function PEEM3Files([int stack3d])
 		for(i = 1; i < nrloadFiles; i++)
 			wname0 = PEEM3File(StringFromList(i,loadFiles, "\r"))
 			Rename $wname0, $("ImageToStack_"+num2str(i))
+			WAVE wi = $("ImageToStack_"+num2str(i))
+			WAVE wFirst = $"ImageToStack_0"
+			if(DimSize(wi, 0) != DimSize(wFirst, 0) || DimSize(wi, 1) != DimSize(wFirst, 1)) // stackImages needs one size
+				SetDataFolder saveDF
+				Abort "Cannot stack: " + StringFromList(i,loadFiles, "\r") + " is not the size of the first file."
+			endif
 		endfor
 		ImageTransform/NP=(nrloadFiles) stackImages $"ImageToStack_0"
 		WAVE M_Stack

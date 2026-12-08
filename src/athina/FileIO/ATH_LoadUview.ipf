@@ -177,8 +177,9 @@ static Function/WAVE WAVELoadSingleDATFile(string filepathStr, string waveNameSt
 	FSetPos numRef, 0
 	FBinRead numRef, ATHFileHeader
 
-	// FileHeader: 104 bytes or 104 + 128 bytes if attachedRecipeSize>0
-	if(ATHFileHeader.attachedRecipeSize > 0)
+	// FileHeader: 104 bytes, or 104 + 128 bytes if version >= 7 and attachedRecipeSize > 0
+	// (below version 7, offset 46 is a spare field, FileFormats 2017)
+	if(ATHFileHeader.version >= 7 && ATHFileHeader.attachedRecipeSize > 0)
 		ATHFileHeader.size += 128
 	endif
 	
@@ -220,13 +221,11 @@ static Function/WAVE WAVELoadSingleDATFile(string filepathStr, string waveNameSt
 		FSetPos numRef, ImageDataStart
 		FBinRead/F=2/B=3 numRef, datWaveFree
 		Redimension/S datWaveFree
-		ImageInterpolate/PXSZ={binX, binY}/DEST=$waveNameStr Pixelate datWaveFree
-		if(overwrite)
-			WAVE datWave = $waveNameStr
-		else
+		if(!overwrite) // make the name unique before the wave is written
 			waveNameStr = CreateDataObjectName(GetDataFolderDFR(), waveNameStr, 1,0,1)
-			WAVE datWave = $waveNameStr
-		endif		
+		endif
+		ImageInterpolate/PXSZ={binX, binY}/DEST=$waveNameStr Pixelate datWaveFree
+		WAVE datWave = $waveNameStr
 	endif
 	
 	Close numRef
@@ -239,7 +238,7 @@ static Function/WAVE WAVELoadSingleDATFile(string filepathStr, string waveNameSt
 		timestamp -= 9561628800 // t_i converted from Windows Filetime format (01/01/1601) to Mac Epoch format (01/01/1970)
 		// If UView can fill the metadata in ATHFileHeader.size then ATHImageHeader.LEEMdataVersion==0, no need to allocate more space. 
 		// NB: Added on 23.05.2023.
-		variable metadataStart = ATHImageHeader.LEEMdataVersion <= 2 ? ATHFileHeader.size: (ATHFileHeader.size + ImageHeaderSize)
+		variable metadataStart = ATHImageHeader.LEEMdataVersion <= 2 ? (ATHFileHeader.size + 28): (ATHFileHeader.size + ImageHeaderSize) // old files: LEEMdata is 28 bytes into the image header
 		mdatastr = filepathStr + "\n"		
 		mdatastr += "Timestamp: " + Secs2Date(timestamp, -2) + " " + Secs2Time(timestamp, 3) + "\n"
 		if(binX != 1 || binY != 1)
@@ -335,8 +334,9 @@ static Function LoadSingleDATFile(string filepathStr, string waveNameStr
 	FSetPos numRef, 0
 	FBinRead numRef, ATHFileHeader
 
-	// FileHeader: 104 bytes or 104 + 128 bytes if attachedRecipeSize>0
-	if(ATHFileHeader.attachedRecipeSize > 0)
+	// FileHeader: 104 bytes, or 104 + 128 bytes if version >= 7 and attachedRecipeSize > 0
+	// (below version 7, offset 46 is a spare field, FileFormats 2017)
+	if(ATHFileHeader.version >= 7 && ATHFileHeader.attachedRecipeSize > 0)
 		ATHFileHeader.size += 128
 	endif
 	
@@ -378,13 +378,11 @@ static Function LoadSingleDATFile(string filepathStr, string waveNameStr
 		FSetPos numRef, ImageDataStart
 		FBinRead/F=2/B=3 numRef, datWaveFree
 		Redimension/S datWaveFree
-		ImageInterpolate/PXSZ={binX, binY}/DEST=$waveNameStr Pixelate datWaveFree
-		if(overwrite)
-			WAVE datWave = $waveNameStr
-		else
+		if(!overwrite) // make the name unique before the wave is written
 			waveNameStr = CreateDataObjectName(GetDataFolderDFR(), waveNameStr, 1,0,1)
-			WAVE datWave = $waveNameStr
-		endif		
+		endif
+		ImageInterpolate/PXSZ={binX, binY}/DEST=$waveNameStr Pixelate datWaveFree
+		WAVE datWave = $waveNameStr
 	endif
 
 	Close numRef
@@ -397,7 +395,7 @@ static Function LoadSingleDATFile(string filepathStr, string waveNameStr
 		timestamp -= 9561628800 // t_i converted from Windows Filetime format (01/01/1601) to Mac Epoch format (01/01/1970)
 		// If UView can fill the metadata in ATHFileHeader.size then ATHImageHeader.LEEMdataVersion==0, no need to allocate more space. 
 		// NB: Added on 23.05.2023.
-		variable metadataStart = ATHImageHeader.LEEMdataVersion <= 2 ? ATHFileHeader.size: (ATHFileHeader.size + ImageHeaderSize)
+		variable metadataStart = ATHImageHeader.LEEMdataVersion <= 2 ? (ATHFileHeader.size + 28): (ATHFileHeader.size + ImageHeaderSize) // old files: LEEMdata is 28 bytes into the image header
 		mdatastr = filepathStr + "\n"		
 		mdatastr += "Timestamp: " + Secs2Date(timestamp, -2) + " " + Secs2Time(timestamp, 3) + "\n"
 		if(binX != 1 || binY != 1)
@@ -453,6 +451,7 @@ static Function/S StrGetBasicMetadataInfoFromDAT(string datafile, variable Metad
 		/// but not shown on the image the value would be 0xA6 (166 decimal)
 		
 		if (buffer == 0xff)
+			FGetPos numRef // the loop test needs the current position
 			continue
 		endif
 		
@@ -496,25 +495,20 @@ static Function/S StrGetBasicMetadataInfoFromDAT(string datafile, variable Metad
 			FBinRead/F=4 numRef, buffer
 			ATHMetaDataStr += "CamExp(s):" + num2str(buffer) + "\n"
 			if(LEEMDataVersion > 1)
-				FBinRead/U/F=1 numRef, buffer
+				// From FileFormats 2017: 2 bytes B1, B2 follow, always.
+				// B1 = 0: average off; B1 > 0: average on; B1 < 0 (signed byte, 0xff = -1): sliding average
+				FBinRead/U/F=1 numRef, buffer // B1, read unsigned: 128..255 are the negative values
 				if(buffer == 0)
-					ATHMetaDataStr += "CamMode: No averaging\n"
-				elseif(buffer < 0)
-					ATHMetaDataStr += "CamMode: Sliding average\n"
-				elseif(buffer > 0)
-					// // last case, ok to read buffer here
-					ATHMetaDataStr += "Average images: " + num2str(buffer) + "\n"
-					// From FileFormats 2017
-					// 2 bytes B1,B2 follow
-					// if B1>0 average is on , B2= number of averaged images 2 to 127
-					// if B1=0 average is off
-					// if B1<0 sliding average (<0 in this case -1: hex: 0xff, decimal :255)
-					// The Avg is in the first read, the second is usually 1!
-					// We have to read and drop it. Not sure if the manual is wrong.
-					FBinRead/U/F=1 numRef, buffer
+					ATHMetaDataStr += "CamMode: No averaging
+"
+				elseif(buffer >= 128)
+					ATHMetaDataStr += "CamMode: Sliding average
+"
 				else
-					print "Error104"
-				endif				
+					ATHMetaDataStr += "Average images: " + num2str(buffer) + "
+"
+				endif
+				FBinRead/U/F=1 numRef, buffer // B2: read and drop in every case
 			endif
 		elseif(buffer == 105)
 			FReadLine/T=(num2char(0)) numRef, strbuffer // drop title
@@ -549,6 +543,9 @@ static Function/S StrGetBasicMetadataInfoFromDAT(string datafile, variable Metad
 		elseif(buffer == 110)
 			FReadLine /T=(num2char(0))/ENCG={3,3,1} numRef, strbuffer // TODO: Fix the trailing tab and zeros!
 			sscanf strbuffer, "%eµm", buffer
+			if(V_flag != 1) // no number (LEED, dispersive plane, "none"): no spatial scaling
+				buffer = NaN
+			endif
 			ATHMetaDataStr += "FOV(µm):" + num2str(buffer) + "\n"
 			FBinRead/F=4 numRef, buffer //FOV calculation factor
 			ATHMetaDataStr += "FOV calc. fact.:" + num2str(buffer) + "\n"
@@ -612,6 +609,7 @@ static Function/S StrGetAllMetadataInfoFromDAT(string datafile, variable Metadat
 		/// but not shown on the image the value would be 0xA6 (166 decimal)
 		
 		if (buffer == 0xff)
+			FGetPos numRef // the loop test needs the current position
 			continue
 		endif
 		
@@ -679,25 +677,20 @@ static Function/S StrGetAllMetadataInfoFromDAT(string datafile, variable Metadat
 			FBinRead/F=4 numRef, buffer
 			ATHMetaDataStr += "CamExp(s):" + num2str(buffer) + "\n"
 			if(LEEMDataVersion > 1)
-				FBinRead/U/F=1 numRef, buffer
+				// From FileFormats 2017: 2 bytes B1, B2 follow, always.
+				// B1 = 0: average off; B1 > 0: average on; B1 < 0 (signed byte, 0xff = -1): sliding average
+				FBinRead/U/F=1 numRef, buffer // B1, read unsigned: 128..255 are the negative values
 				if(buffer == 0)
-					ATHMetaDataStr += "CamMode: No averaging\n"
-				elseif(buffer < 0)
-					ATHMetaDataStr += "CamMode: Sliding average\n"
-				elseif(buffer > 0)
-					// // last case, ok to read buffer here
-					ATHMetaDataStr += "Average images: " + num2str(buffer) + "\n"
-					// From FileFormats 2017
-					// 2 bytes B1,B2 follow
-					// if B1>0 average is on , B2= number of averaged images 2 to 127
-					// if B1=0 average is off
-					// if B1<0 sliding average (<0 in this case -1: hex: 0xff, decimal :255)
-					// The Avg is in the first read, the second is usually 1!
-					// We have to read and drop it. Not sure if the manual is wrong.
-					FBinRead/U/F=1 numRef, buffer
+					ATHMetaDataStr += "CamMode: No averaging
+"
+				elseif(buffer >= 128)
+					ATHMetaDataStr += "CamMode: Sliding average
+"
 				else
-					print "Error104"
-				endif				
+					ATHMetaDataStr += "Average images: " + num2str(buffer) + "
+"
+				endif
+				FBinRead/U/F=1 numRef, buffer // B2: read and drop in every case
 			endif	
 		elseif(buffer == 105)
 			FReadLine/T=(num2char(0)) numRef, strbuffer // drop title
@@ -731,7 +724,10 @@ static Function/S StrGetAllMetadataInfoFromDAT(string datafile, variable Metadat
 			ATHMetaDataStr += num2str(buffer) + ";"
 		elseif(buffer == 110)
 			FReadLine /T=(num2char(0))/ENCG={3,3,1} numRef, strbuffer // TODO: Fix the trailing tab and zeros!
-			sscanf strbuffer, "%dµm", buffer
+			sscanf strbuffer, "%eµm", buffer
+			if(V_flag != 1) // no number (LEED, dispersive plane, "none"): no spatial scaling
+				buffer = NaN
+			endif
 			ATHMetaDataStr += "FOV(µm):" + num2str(buffer) + "\n"
 			FBinRead/F=4 numRef, buffer //FOV calculation factor
 			ATHMetaDataStr += "FOV calc. fact.:" + num2str(buffer) + "\n"
@@ -1060,6 +1056,9 @@ ThreadSafe static Function/WAVE UviewLoad_Worker(string filepathStr)
 	STRUCT UKImageHeader ATHImageHeader
 	FSetPos numRef, 0
 	FBinRead numRef, ATHFileHeader
+	if(ATHFileHeader.version >= 7 && ATHFileHeader.attachedRecipeSize > 0) // 128-byte recipe block
+		ATHFileHeader.size += 128
+	endif
 	if(ATHFileHeader.version == 9) // Updated to handle v9 dat files
 		FSetPos numRef, 16384
 	else
@@ -1121,6 +1120,9 @@ static Function LoadDATFilesFromFolderMT([int displayImg])
 	WAVE/T filesW = ATH_TWave#StringListToTextWave(allFiles,";")
 	Make/FREE/WAVE/N=(filesnr) ww	
 	MultiThread ww = UviewLoad_Worker(folder+filesW[p])
+	if(!SameImageSizesQ(ww, filesW)) // Concatenate would silently make a 1D or 2D wave
+		return NaN
+	endif
 	Concatenate/O {ww}, $stackNameStr
 	variable FoV = ReadFovFromDATFile(folder+firstFilename)
 	SetScale/I x, 0, FoV, $stackNameStr
@@ -1161,6 +1163,9 @@ static Function LoadMultiplyDATFilesMT([int displayImg])
 	WAVE/T filesW = ATH_TWave#StringListToTextWave(loadFiles, "\r")
 	Make/FREE/WAVE/N=(nrloadFiles) ww	
 	MultiThread ww = UviewLoad_Worker(filesW[p])
+	if(!SameImageSizesQ(ww, filesW)) // Concatenate would silently make a 1D or 2D wave
+		return NaN
+	endif
 	
 	string firstFilename = StringFromList(0,loadFiles,"\r")
 	string stackNameStr = CreateDataObjectName(GetDataFolderDFR(),\
@@ -1206,10 +1211,16 @@ static Function LoadDATFilesMatchingPattternToStackMT([int displayImg, int patte
 	if(pattern)
 		Prompt patternStr, "Pattern can contain \"*\" as wildcard"
 		DoPrompt "Enter pattern to match files", patternStr
+		if(V_flag) // User cancelled
+			return NaN
+		endif
 		filteredFiles = ListMatch(loadFiles, patternStr)		
 	else // ScanGUI measurement ID
 		Prompt idxStr, "Load files from ScanID [MAXPEEM, ScanGUI] (e.g. 0042)"
 		DoPrompt "Enter ScanID to load matched files", idxStr
+		if(V_flag) // User cancelled
+			return NaN
+		endif
 		patternStr = "*-"+idxStr+"-*"
 		filteredFiles = ListMatch(loadFiles, patternStr)	
 	endif
@@ -1222,6 +1233,9 @@ static Function LoadDATFilesMatchingPattternToStackMT([int displayImg, int patte
 	WAVE/T filesW = ATH_TWave#StringListToTextWave(loadFiles, ";")
 	Make/FREE/WAVE/N=(nrloadFiles) ww
 	MultiThread ww = UviewLoad_Worker(folder+filesW[p])
+	if(!SameImageSizesQ(ww, filesW)) // Concatenate would silently make a 1D or 2D wave
+		return NaN
+	endif
 		
 	string stackNameStr = CreateDataObjectName(GetDataFolderDFR(),basenameStr,1,0,1)
 	
@@ -1259,8 +1273,12 @@ static Function ReadFovFromDATFile(string filepathStr)
 	STRUCT UKImageHeader ATHImageHeader
 	FSetPos numRef, 0
 	FBinRead numRef, ATHFileHeader		
+	if(ATHFileHeader.version >= 7 && ATHFileHeader.attachedRecipeSize > 0) // 128-byte recipe block
+		ATHFileHeader.size += 128
+	endif
 	FSetPos numRef, ATHFileHeader.size
 	FBinRead numRef, ATHImageHeader
+	Close numRef // the metadata reader opens the file itself
 	
 	//Elmitec files can have additional markup blocks hence the offsets of 128 bytes
 	if(ATHImageHeader.attachedMarkupSize == 0)
@@ -1272,9 +1290,29 @@ static Function ReadFovFromDATFile(string filepathStr)
 	endif
 	variable LEEMdataVersion = ATHImageHeader.LEEMdataVersion <= 2 ? 0: ATHImageHeader.LEEMdataVersion //NB: Added 23.05.2023
 	variable ImageDataStart = ATHFileHeader.size + ImageHeaderSize + LEEMdataVersion
-	variable metadataStart = LEEMdataVersion <= 2 ? ATHFileHeader.size: (ATHFileHeader.size + ImageHeaderSize)
+	variable metadataStart = LEEMdataVersion <= 2 ? (ATHFileHeader.size + 28): (ATHFileHeader.size + ImageHeaderSize) // old files: LEEMdata is 28 bytes into the image header
 	string metadataStr = StrGetBasicMetadataInfoFromDAT(filepathStr, metadataStart, ImageDataStart, ATHImageHeader.LEEMdataVersion)
 	variable FoV = NumberByKey("FOV(µm)", metadataStr, ":", "\n")
 	FoV = (numtype(FoV) == 2)? 0: FoV 
 	return FoV
+End
+
+/// @function SameImageSizesQ
+/// @brief Check that all loaded images have the size of the first one before they are stacked.
+/// @details Concatenate silently makes a 1D or 2D wave from images of different sizes.
+/// @param ww Wave of wave references to the loaded images.
+/// @param filesW Text wave with the file names, in the same order.
+/// @returns 1 if all sizes match; otherwise 0, after printing the first file that differs.
+static Function SameImageSizesQ(WAVE/WAVE ww, WAVE/T filesW)
+	variable i, n = numpnts(ww)
+	WAVE w0 = ww[0]
+	for(i = 1; i < n; i++)
+		WAVE wi = ww[i]
+		if(DimSize(wi, 0) != DimSize(w0, 0) || DimSize(wi, 1) != DimSize(w0, 1))
+			print "Cannot stack: " + filesW[i] + " is " + num2str(DimSize(wi, 0)) + "x" + num2str(DimSize(wi, 1)) + \
+			", " + filesW[0] + " is " + num2str(DimSize(w0, 0)) + "x" + num2str(DimSize(w0, 1)) + "."
+			return 0
+		endif
+	endfor
+	return 1
 End

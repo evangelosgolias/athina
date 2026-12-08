@@ -52,6 +52,7 @@ static Function ListHDF5Groups()
 	endif
 	HDF5OpenFile/R fileid_ as filepathname
 	ListHDF5GroupsFID(fileid_)
+	HDF5CloseFile fileid_
 End
 
 /// @function GetHDF5Groups
@@ -61,7 +62,9 @@ static Function/S GetHDF5Groups()
 	Variable fileid_
 	String filepathname = GetHDF5SingleFilePath()
 	HDF5OpenFile/R fileid_ as filepathname
-	return GetHDF5GroupsFID(fileid_)
+	string groupsStr = GetHDF5GroupsFID(fileid_)
+	HDF5CloseFile fileid_
+	return groupsStr
 End
 
 /// @function LoadHDF5File
@@ -313,9 +316,9 @@ static Function LoadNXSDataSets()
 		foldername = CreateDataObjectName(saveDF, foldername, 11, 0, 1)
 		NewDataFolder saveDF:$foldername
 		DFREF destDF = saveDF:$foldername
-		WAVE wRef = :entry:medipix:data
-		WAVE wFoV = :entry:instrument:leem:fov_a
-		WAVE wSTV = :entry:instrument:leem:stv
+		WAVE/Z wRef = :entry:medipix:data
+		WAVE/Z wFoV = :entry:instrument:leem:fov_a
+		WAVE/Z wSTV = :entry:instrument:leem:stv
 		
 		if(WaveDims(wRef) == 4) // Assume XMCD spectrum or similar?
 			rows = DimSize(wRef, 0)
@@ -333,8 +336,8 @@ static Function LoadNXSDataSets()
 				Note w, ("STV(V):"+num2str(stv))
 			endfor
 		elseif(WaveDims(wRef) == 3) // Assume XAS spectrum
-			wnameStr = foldername + "_" + num2str(j)
-			ImageTransform/G=4 transposeVol wRef
+			wnameStr = foldername
+			ImageTransform/G=3 transposeVol wRef // (E, y, x) -> (x, y, E): mode 4 gave (x, E, y)
 			WAVE M_VolumeTranspose
 			MoveWave M_VolumeTranspose, destDF:$wnameStr 
 			WAVE w = destDF:$wnameStr 
@@ -345,11 +348,14 @@ static Function LoadNXSDataSets()
 			SetScale/I y, 0, fov, w	
 			SetScale/I z, wE[0], wE[numpnts(wE)-1], w
 		else
+			// Not loaded: go on with the next file (a return here left a free folder as the current one)
 			print "Unkown dataset in " + selFilePath
-			return -1
+			KillDataFolder/Z destDF // the folder made for this file is empty
 		endif
 		// Rename the folder here to avoid overwriting 
-		RenameDataFolder :entry, $("dump" + num2str(i))
+		if(DataFolderExists(":entry"))
+			RenameDataFolder :entry, $("dump" + num2str(i))
+		endif
 	endfor
 	SetDataFolder saveDF
 End
@@ -444,7 +450,6 @@ static Function LoadTVIPSH5DataNetwork(variable scanID)
 	HDF5LoadData/Q fileid, "/entry/instrument/tvips/data"
 	HDF5CloseFile fileid
 	WAVE data	
-	HDF5CloseFile fileid
 	string wname = CreateDataObjectName(GetDataFolderDFR(),"w"+num2str(scanID), 1, 0, 1)	
 	if(DimSize(data,0) == 1) // You have a single image
 		Redimension/E=1/N=(DimSize(data,1), DimSize(data,2)) data

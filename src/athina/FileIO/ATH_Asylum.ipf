@@ -48,12 +48,12 @@ static Function LabelAsylumStack(WAVE wRef)
     // 1. Pull the labels from the Asylum Wave Note
     string noteStr = note(wRef)
     string labels = StringByKey("Labels", noteStr, ":", "\r")
+    variable nLayers = DimSize(wRef, 2) // every imaging mode, not only PFM
     
     // Fallback order: PFM-specific (if detected) -> ChannelNDataType -> DART...Label -> Hardcoded
     if(ItemsInList(labels, ";") < 2)
         // Detect PFM Mode and use the confirmed sequence (matched to Gwyddion)
         if(StringMatch(StringByKey("ImagingMode", noteStr, ":", "\r"), "PFM Mode"))
-            variable nLayers = DimSize(wRef, 2)
             if(nLayers == 8)
                 // Height(R), Amp1(T, R), Amp2(R), Phase1(T, R), Phase2(R), Freq(R)
                 labels = "Height_R (m);Amp1_T (m);Amp1_R (m);Amp2_R (m);Phase1_T (deg);Phase1_R (deg);Phase2_R (deg);Freq_R (Hz)"
@@ -71,7 +71,7 @@ static Function LabelAsylumStack(WAVE wRef)
 	noteStr = "---* Stacked waves *---\n" + \
 	ATH_String#ThreadStr(indices, labels, joinstr=">", listSep0 = ";", listsep1 = ";") + \
 	"*--------------------------*\n"
-	Note/K wRef, noteStr
+	Note wRef, noteStr // append: keep the Asylum metadata (scan size, InvOLS, ...)
     return 0
 End
 
@@ -91,8 +91,9 @@ static Function LoadAsylumIBW()
         return -1 // User cancelled
     endif
     
-    // Load the wave. /W flag is for IBW
-    LoadWave/Q/O/W filepath
+    // Load the wave. /W flag is for IBW. /H loads a copy: a wave shared with the .ibw would be
+    // written back to the raw file (flipped, with athina's note) when the experiment is saved.
+    LoadWave/H/Q/O/W filepath
     
     if(V_flag == 0)
         DoAlert 0, "Error: Failed to load IBW file."

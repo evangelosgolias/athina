@@ -67,10 +67,10 @@ static Function WavesToTIFFDB([int byte32])
 			bytesN = 32
 		endif
 		if(WaveDims(wRef) == 2)
-			ImageSave/DS=(bytesN)/P=ATH_EXPORT_IMAGES_PATH__ wRef as NameOfWave(wRef) // /T omitted so .itff
+			ImageSave/U/DS=(bytesN)/P=ATH_EXPORT_IMAGES_PATH__ wRef as NameOfWave(wRef) // /T omitted so .itff; /U: no normalisation (keep counts)
 		endif
 		if(WaveDims(wRef) == 3)
-			ImageSave/S/DS=(bytesN)/P=ATH_EXPORT_IMAGES_PATH__ wRef as NameOfWave(wRef)
+			ImageSave/U/S/DS=(bytesN)/P=ATH_EXPORT_IMAGES_PATH__ wRef as NameOfWave(wRef) // /U: no normalisation (keep counts)
 		endif		
 		i++
 	while(strlen(GetBrowserSelection(i)))
@@ -105,7 +105,7 @@ static Function Wave3DToTIFFsDB([int byte32])
 			bytesN = 32
 		endif		
 		MatrixOP/FREE layerFree = layer(wRef, i)
-		ImageSave/DS=(bytesN)/P=ATH_EXPORT_IMAGES_PATH__ layerFree as (NameOfWave(wRef)+"_"+num2str(i)) // /T omitted so .itff
+		ImageSave/U/DS=(bytesN)/P=ATH_EXPORT_IMAGES_PATH__ layerFree as (NameOfWave(wRef)+"_"+num2str(i)) // /T omitted so .itff; /U: no normalisation
 	endfor
 	KillPath/Z ATH_EXPORT_IMAGES_PATH__
 	return 0
