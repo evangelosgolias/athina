@@ -499,14 +499,11 @@ static Function/S StrGetBasicMetadataInfoFromDAT(string datafile, variable Metad
 				// B1 = 0: average off; B1 > 0: average on; B1 < 0 (signed byte, 0xff = -1): sliding average
 				FBinRead/U/F=1 numRef, buffer // B1, read unsigned: 128..255 are the negative values
 				if(buffer == 0)
-					ATHMetaDataStr += "CamMode: No averaging
-"
+					ATHMetaDataStr += "CamMode: No averaging\n"
 				elseif(buffer >= 128)
-					ATHMetaDataStr += "CamMode: Sliding average
-"
+					ATHMetaDataStr += "CamMode: Sliding average\n"
 				else
-					ATHMetaDataStr += "Average images: " + num2str(buffer) + "
-"
+					ATHMetaDataStr += "Average images: " + num2str(buffer) + "\n"
 				endif
 				FBinRead/U/F=1 numRef, buffer // B2: read and drop in every case
 			endif
@@ -681,14 +678,11 @@ static Function/S StrGetAllMetadataInfoFromDAT(string datafile, variable Metadat
 				// B1 = 0: average off; B1 > 0: average on; B1 < 0 (signed byte, 0xff = -1): sliding average
 				FBinRead/U/F=1 numRef, buffer // B1, read unsigned: 128..255 are the negative values
 				if(buffer == 0)
-					ATHMetaDataStr += "CamMode: No averaging
-"
+					ATHMetaDataStr += "CamMode: No averaging\n"
 				elseif(buffer >= 128)
-					ATHMetaDataStr += "CamMode: Sliding average
-"
+					ATHMetaDataStr += "CamMode: Sliding average\n"
 				else
-					ATHMetaDataStr += "Average images: " + num2str(buffer) + "
-"
+					ATHMetaDataStr += "Average images: " + num2str(buffer) + "\n"
 				endif
 				FBinRead/U/F=1 numRef, buffer // B2: read and drop in every case
 			endif	
