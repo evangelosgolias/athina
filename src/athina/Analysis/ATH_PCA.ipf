@@ -2,7 +2,7 @@
 #pragma rtGlobals=3				// Use modern global access method and strict wave access
 #pragma DefaultTab={3,20,4}		// Set default tab width in Igor Pro 9 and later
 #pragma IgorVersion = 9
-#pragma ModuleName = ATH_PCAPhase0
+#pragma ModuleName = ATH_PCA
 #pragma version = 0.1
 
 // ------------------------------------------------------- //
@@ -32,17 +32,18 @@
 // ------------------------------------------------------- //
 
 
-/// @file ATH_PCAPhase0.ipf
+/// @file ATH_PCA.ipf
 /// @brief PCA and k-means clustering of a spectro-microscopy stack (x, y, energy), with checks.
 ///
-/// Experimental and not loaded by the launcher; needs Athina. The source wave is only read and
-/// results go to a new folder beside it. The synthetic checks are in commit f6285d4.
+/// Part of Athina and loaded with it. There is no menu entry yet: run it from the command line, as
+/// shown below. The source wave is only read and results go to a new folder beside it. The synthetic
+/// checks are in commit f6285d4.
 ///
 /// ======================================================================================
 /// HOW TO USE
 /// ======================================================================================
 ///
-/// 1. Load the procedure file (File > Open File > Procedure, or #include it) with Athina loaded.
+/// 1. Nothing to open or #include: ATH_PCA.ipf is loaded with Athina.
 ///
 /// 2. Check the stack. It must be a 3D wave: x and y are pixels, z is the energy (layers).
 ///    - The energy of each layer is taken from the z-scaling (SetScale/P z ...). If the scan has
@@ -57,14 +58,14 @@
 ///    that is flat and clearly below the edge onset.
 ///
 /// 4. Display the stack in a graph, bring that graph to the front, and run for example
-///      ATH_PCAPhase0#RealStackTest(preFromE=845, preToE=849.5)
+///      ATH_PCA#RealStackTest(preFromE=845, preToE=849.5)
 ///    The history shows the run (see "Reading the printout"), and graphs of the score images, classes,
 ///    pixel stability, scree and class spectra open.
 ///
 /// 5. Before using the classes, check the printout: the split-half column (which components are real),
 ///    the warnings, and the stability lines. Then look at the class spectra, not only the class map.
 ///
-/// 6. To confirm the code on your Igor installation, run ATH_PCAPhase0#KnownAnswerTest(). It builds
+/// 6. To confirm the code on your Igor installation, run ATH_PCA#KnownAnswerTest(). It builds
 ///    synthetic stacks with known answers, runs about 80 checks and must end with "0 failure(s)".
 ///
 /// Optional parameters of RealStackTest (all may be combined):
@@ -88,15 +89,15 @@
 ///                      report
 ///
 /// Examples:
-///   ATH_PCAPhase0#RealStackTest(preFromE=845, preToE=849.5)
-///   ATH_PCAPhase0#RealStackTest(preFirst=0, preLast=9)
-///   ATH_PCAPhase0#RealStackTest(preFromE=845, preToE=849.5, energies=root:E)
-///   ATH_PCAPhase0#RealStackTest(noNorm=1, nKeep=4, nClasses=8)
-///   ATH_PCAPhase0#RealStackTest(preFirst=0, preLast=9, nKeep=7, nClasses=14, whiten=1)
-///   ATH_PCAPhase0#RealStackTest(preFirst=0, preLast=9, minSignal=100)
-///   ATH_PCAPhase0#RealStackTest(preFirst=0, preLast=9, outlierZ=10)
-///   ATH_PCAPhase0#RealStackTest(preFirst=0, preLast=9, nStability=20)
-///   ATH_PCAPhase0#KnownAnswerTest()
+///   ATH_PCA#RealStackTest(preFromE=845, preToE=849.5)
+///   ATH_PCA#RealStackTest(preFirst=0, preLast=9)
+///   ATH_PCA#RealStackTest(preFromE=845, preToE=849.5, energies=root:E)
+///   ATH_PCA#RealStackTest(noNorm=1, nKeep=4, nClasses=8)
+///   ATH_PCA#RealStackTest(preFirst=0, preLast=9, nKeep=7, nClasses=14, whiten=1)
+///   ATH_PCA#RealStackTest(preFirst=0, preLast=9, minSignal=100)
+///   ATH_PCA#RealStackTest(preFirst=0, preLast=9, outlierZ=10)
+///   ATH_PCA#RealStackTest(preFirst=0, preLast=9, nStability=20)
+///   ATH_PCA#KnownAnswerTest()
 ///
 /// ======================================================================================
 /// WHAT THE CODE DOES
@@ -212,7 +213,7 @@
 
 /// @brief Print an error and abort; inside try-catch the abort is caught without a dialog.
 static Function Fail(string message)
-	print "ATH_PCAPhase0 error: " + message
+	print "ATH_PCA error: " + message
 	Abort
 End
 
@@ -1083,7 +1084,7 @@ End
 static Function KnownAnswerTest()
 	DFREF savedDFR = GetDataFolderDFR()
 	SetDataFolder root:
-	string folder = "root:" + UniqueName("ATH_PCAPhase0Test", 11, 0)
+	string folder = "root:" + UniqueName("ATH_PCATest", 11, 0)
 	variable failed = 0, group
 	NewDataFolder/S $folder
 	DFREF testDFR = GetDataFolderDFR()

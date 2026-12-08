@@ -58,6 +58,7 @@ Function ATH_AthinaLauncher()
 		Execute/P "INSERTINCLUDE \"ATH_MagDomains\""		
 		Execute/P "INSERTINCLUDE \"ATH_Baselines\""
 		Execute/P "INSERTINCLUDE \"ATH_FastFitting\""
+		Execute/P "INSERTINCLUDE \"ATH_PCA\""
 		Execute/P "COMPILEPROCEDURES "
 	else
 		Execute/P "DELETEINCLUDE \"ATH_Func\""
@@ -111,6 +112,7 @@ Function ATH_AthinaLauncher()
 		Execute/P "DELETEINCLUDE \"ATH_System\""		
 		Execute/P "DELETEINCLUDE \"ATH_Baselines\""
 		Execute/P "DELETEINCLUDE \"ATH_FastFitting\""
+		Execute/P "DELETEINCLUDE \"ATH_PCA\""
 		Execute/P "COMPILEPROCEDURES "
 	endif
 	return 0
