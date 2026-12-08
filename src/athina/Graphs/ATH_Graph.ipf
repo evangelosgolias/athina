@@ -103,7 +103,8 @@ static Function TextAnnotationOnTopGraph(string text, [variable fSize, string co
 	/// Defaults are fSize = 12 and color = black.
 
 	fSize = ParamIsDefault(fSize) ? 12: fSize
-	string fontSizeStr = "\Z" + num2str(fSize)
+	string fontSizeStr
+	sprintf fontSizeStr, "\\Z%02d", fSize // \Znn needs exactly two digits (e.g. \Z09)
 	if(!ParamIsDefault(color))
 		string colorCode
 		strswitch(color)

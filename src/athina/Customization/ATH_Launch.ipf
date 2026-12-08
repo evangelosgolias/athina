@@ -80,6 +80,9 @@ Function BrowserActionMakeStack()
 	string wNameStr
 	Prompt wNameStr, "Name your stack"
 	DoPrompt "Stacking waves ...", wNameStr
+	if(V_flag) // User cancelled
+		return -1
+	endif
 	wNameStr = ATH_WaveOp#ConcatenateWavesInDataBrowserSelection(wNameStr) // stack in sourcedir if all waves in the same folder, otherwise in cwd
 	return 0
 End
@@ -249,8 +252,9 @@ static Function CalculationXMCD()
 	if(V_flag) // User cancelled
 		return 1
 	endif
-	WAVE w2d1 = $wave1Str
-	WAVE w2d2 = $wave2Str
+	// CalculateXMCDWAVE converts its inputs to float: pass copies, keep the user's waves as they are
+	Duplicate/FREE $wave1Str, w2d1
+	Duplicate/FREE $wave2Str, w2d2
 	DFREF currDFR = GetDataFolderDFR()
 	string saveWaveName = CreatedataObjectName(currDFR, "XMCD", 1, 0, 1)
 	ATH_XMCD#CalculateXMCDWAVE(w2d1, w2d2, outWave = saveWaveName)
@@ -320,12 +324,22 @@ static Function ImageRegistrationStack()
 			return NaN
 		endif
 	endif
-	string wRef_backStr = ATH_DFR#BackupWaveInWaveDF(wRef)
+	ATH_DFR#BackupWaveInWaveDF(wRef)
 	variable layerN = ATH_Graph#GetgLayer("")
+	if(layerN < 0) // no athina slider: use the plane shown in the graph
+		layerN = ATH_ImgOp#GetLayerIndex(WinName(0, 1, 1))
+		layerN = numtype(layerN) ? 0 : layerN
+	endif
 	string waveNoteStr = note(wRef)
+	// Keep the stack's own scaling: an existing _undo backup may be older (other size or scale)
+	variable x0, y0, z0, dx, dy, dz
+	[x0, y0, z0, dx, dy, dz] = ATH_WaveOp#GetScalesP(wRef)
+	string xUnitStr = WaveUnits(wRef, 0), yUnitStr = WaveUnits(wRef, 1), zUnitStr = WaveUnits(wRef, 2)
 	ATH_ImgAlign#MultiThreadImageRegistration(wRef, layerN)
 	Note wRef, waveNoteStr
-	CopyScales $wRef_backStr, wRef
+	SetScale/P x, x0, dx, xUnitStr, wRef
+	SetScale/P y, y0, dy, yUnitStr, wRef
+	SetScale/P z, z0, dz, zUnitStr, wRef
 	return 0
 End
 
@@ -362,7 +376,23 @@ static Function ImageStackAlignmentUsingAFeature() // Key function for the packa
 	// Local variables only, not saved.
 	variable saveDrift = 2
 	variable layerN =  ATH_Graph#GetgLayer("")
-	
+	if(layerN < 0) // no athina slider: use the plane shown in the graph
+		layerN = ATH_ImgOp#GetLayerIndex(WinName(0, 1, 1))
+		layerN = numtype(layerN) ? 0 : layerN
+	endif
+	// Read the marquee before the dialog: Igor kills the marquee when a dialog opens
+	variable left, right, top, bottom
+	string xaxis, yaxis
+	[xaxis, yaxis] = ATH_Graph#GetAxes()
+	GetMarquee $xaxis, $yaxis
+	variable hasMarquee = V_flag
+	if(hasMarquee)
+		left = V_left
+		right = V_right
+		top = V_top
+		bottom = V_bottom
+	endif
+
 	string msg = "Align " + NameOfWave(wRef) + " using part of the image."
 	
 	DFREF dfrSave = $skATH_SaveImageStackDriftCorrections
@@ -394,20 +424,9 @@ static Function ImageStackAlignmentUsingAFeature() // Key function for the packa
 	
 	ATH_DFR#BackupWaveInWaveDF(wRef)
 	string driftCorrectionOriginalNoteStr = note(wRef), driftCorrectionNoteStr // Grab early the original wave note
-	variable left, right, top, bottom
-	string xaxis, yaxis
-	[xaxis, yaxis] = ATH_Graph#GetAxes()
-	GetMarquee $xaxis, $yaxis
-	if(V_flag)
-		left = V_left
-		right = V_right
-		top = V_top
-		bottom = V_bottom
-	elseif(method==4)
-		// Do nothing
-	else
+	if(!hasMarquee && method != 4)
 		STRUCT sUserMarqueePositions s
-		[left, right, top, bottom] = ATH_Marquee#UserGetMarqueePositions(s)		
+		[left, right, top, bottom] = ATH_Marquee#UserGetMarqueePositions(s)
 	endif
 
 	string partitionWaveStr =  CreatedataObjectName(GetDataFolderDFR()	, "ATH_DRFCorr_PART", 1, 0, 0)
@@ -422,7 +441,7 @@ static Function ImageStackAlignmentUsingAFeature() // Key function for the packa
 		ATH_ImgAlign#MultiThreadRegistrationDriftCorrection(wRef, partitionWave, layerN, RotZ = gATH_RotZ - 2, \
 			saveDrift = saveDrift - 2)
 	elseif(method == 2 || method == 3)
-		ATH_ImgAlign#MultiThreadCorrelationDriftCorrection(wRef, partitionWave, layerN, saveDrift = 1, \
+		ATH_ImgAlign#MultiThreadCorrelationDriftCorrection(wRef, partitionWave, layerN, saveDrift = (saveDrift == 1), \
 			method = gATH_method-2, subpixel = gATH_subpixel - 2)	
 	elseif(method == 4)
 			ATH_ImgAlign#MultiThreadApplySavedDriftCorrections(wRef, cDriftW = wDC)
@@ -715,8 +734,11 @@ static Function NormalisationImageStackWithImageStack()
 	string noteStr = "Normalised with " + GetWavesDataFolder(w3d2Ref, 2)	
 	if(ItemsInList(rangeStr) == 1)
 		nLayer = str2num(StringFromList(0, rangeStr))
+		if(numtype(nLayer) || nLayer < 0 || nLayer > DimSize(w3d2Ref, 2) - 1)
+			Abort "Layer " + StringFromList(0, rangeStr) + " is outside " + NameOfWave(w3d2Ref) + "."
+		endif
 		noteStr += " using layer " + num2str(nLayer)
-		MatrixOP/O/FREE normLayerFree= layer(w3d2Ref, 0)
+		MatrixOP/O/FREE normLayerFree= layer(w3d2Ref, nLayer)
 		// Handle here unique output name
 		normWaveStr = CreateDataObjectName(currDF, normWaveBaseNameStr, 1, 0, 1)		
 		MatrixOP $normWaveStr = w3d1Ref/normLayerFree
@@ -727,8 +749,8 @@ static Function NormalisationImageStackWithImageStack()
 		totLayers = ItemsInList(rangeStr)
 		minLayer = str2num(StringFromList(0,rangeStr))
 		maxLayer = str2num(StringFromList(totLayers-1,rangeStr))
-		if(minLayer < 0 || maxLayer > totLayers - 1)
-			return -1
+		if(minLayer < 0 || maxLayer > DimSize(w3d2Ref, 2) - 1) // check against the stack, not the item count
+			Abort "Layers " + inputStr + " are outside " + NameOfWave(w3d2Ref) + "."
 		endif
 		noteStr += " using layers " + num2str(minLayer)	+ "-" + 	num2str(maxLayer) + " average"
 		MatrixOP/O/FREE getWaveLayersFree = w3d2Ref[][][minLayer, maxLayer]
@@ -761,9 +783,9 @@ static Function RemoveImagesFromImageStack()
 	Prompt layerList, msg
 	DoPrompt "ATH_RemoveImagesFromImageStack", layerList
 	if(!V_flag) // TODO: Use negative for backward removal
-		if(strsearch(layerList, "-", 0) == -1)
+		if(GrepString(layerList, "^\\s*[0-9]+\\s*$")) // a bare number N: remove N layers from the current one
 			ATH_ImgOp#RemoveImagesFromImageStack(w3dref, gLayer, str2num(layerList))
-		else
+		else // a list or a range, e.g. "6,9" or "2-5,6,9"
 			ATH_ImgOp#RemoveRangeOfImagesFromImageStack(w3dref,layerList)
 		endif
 		ATH_Display#RestartW3DImageSlider(grfName=winNameStr)
@@ -804,11 +826,12 @@ static Function InsertImagesToStack([variable extend]) // Needs fixing
 	endif
 		
 	WAVE/WAVE waveListFree = ATH_WaveOp#WaveListStrToWaveRef(selectImagesStr, isFree = 1)		
-	if(ATH_WaveOp#AllImagesEqualDimensionsQ(waveListFree))
-		Concatenate/FREE/NP=2 {waveListFree}, wInsertFree
+	if(!ATH_WaveOp#AllImagesEqualDimensionsQ(waveListFree))
+		print "The selected images must all have the same dimensions."
+		return -1
 	endif
-	
-	variable wType = WaveType(wInsertFree)
+	Concatenate/FREE/NP=2 {waveListFree}, wInsertFree
+
 	string getWaveListStr = ATH_String#GetStackNamesForWaveNote(w3dref,-1) // separator = "\n" 
 	// Let's sort things here a bit.
 	// First lets expand the wave note when we insert a 3D wave
@@ -826,11 +849,11 @@ static Function InsertImagesToStack([variable extend]) // Needs fixing
 	fullWaveListStr = ReplaceString(";", fullWaveListStr, "\n")
 	
 
-	if(wType == WaveType(wInsertFree))
-		ATH_ImgOp#InsertImagesToImageStack(w3dref, wInsertFree, layerN)
-	else
+	if(WaveType(w3dref) != WaveType(wInsertFree)) // the inserted images take the stack's type
 		ATH_WaveOp#MatchWaveTypes(w3dref, wInsertFree)
-		ATH_ImgOp#InsertImagesToImageStack(w3dref, wInsertFree, layerN)
+	endif
+	if(ATH_ImgOp#InsertImagesToImageStack(w3dref, wInsertFree, layerN))
+		return -1 // the images and the stack have different lateral sizes
 	endif
 	ATH_Display#RestartW3DImageSlider(grfName=winNameStr)
 	// use the default option, list should have "\n" separator
@@ -908,13 +931,15 @@ static Function ImageRotateAndScaleFromMetadata()
 	endif	
 	WAVE wRef = ImageNameToWaveRef("", imgNameTopGraphStr) // full path of wave	
 	variable angle = NumberByKey("FOVRot(deg)", note(wRef), ":", "\n")
-	string noteStr = note(wRef)
+	if(numtype(angle)) // no FOVRot(deg) in the note (e.g. stacks, non-UView images)
+		print "No FOVRot(deg) in the note of " + NameOfWave(wRef) + ": nothing done."
+		return -1
+	endif
 	// angle you see in the panel
 	// angle < 0 rotate clock-wise
 	// angle > 0 rotate counter clock-wise
 	// This is because image cols (x-axis) is flipped before rotation
-	ATH_ImgOp#ImageRotateAndScale(wRef, angle, flipY = 1, backup=1) // Flip rows and rotate clock-wise
-	Note wRef, noteStr
+	ATH_ImgOp#ImageRotateAndScale(wRef, angle, flipY = 1, backup=1) // Flip rows and rotate clock-wise (keeps the note)
 End
 
 /// @function ImageFFTTransform
@@ -943,18 +968,19 @@ static Function ImageFFTTransform([int noPlot, int sourceDF, int mode])
 			DFREF saveDF = GetDataFolderDFR()
 			SetDataFolder $GetWavesDataFolder(wRef, 1)
 		endif
-		string xaxis, yaxis				
-		[xaxis, yaxis] = ATH_Graph#GetAxes(grfName=grfName)				
+		string xaxis, yaxis
+		[xaxis, yaxis] = ATH_Graph#GetAxes(grfName=grfName)
+		DFREF dfr = GetDataFolderDFR() // the FFT is written here, with or without a marquee
 		GetMarquee/W=$grfName/K $xaxis, $yaxis
 		if(V_flag) // if there is a Marquee
 			marqueeNoteStr += "Marquee: " + num2str(V_left)+","+ num2str(V_right)
-			marqueeNoteStr += "," + num2str(V_top) + "," + num2str(V_bottom)		
-			DFREF dfr = GetDataFolderDFR()			
+			marqueeNoteStr += "," + num2str(V_top) + "," + num2str(V_bottom)
 			if(numtype(plane)==0)
 				MatrixOP/FREE getLayerFREE = layer(wRef, plane)
+				CopyScales wRef, getLayerFREE // MatrixOP drops the scaling; the marquee is in axis units
 				WAVE wPlanePart = ATH_WaveOp#WavePartition(getLayerFREE, "", V_left, V_right, V_top, V_bottom, \
-				evenNum = 1, WaveFREE = 1)		
-				WAVE wPart = ATH_Transform#FFT2D(wPlanePart,mode=3)
+				evenNum = 1, WaveFREE = 1)
+				WAVE wPart = wPlanePart // the FFT is taken once, below
 			else
 				WAVE wPart = ATH_WaveOp#WavePartition(wRef, "", V_left, V_right, V_top, V_bottom, \
 				evenNum = 1, WaveFREE = 1) // FREE WAVE
@@ -1090,7 +1116,11 @@ static Function HistogramShiftToGaussianCenter()
 	else
 		shift= ATH_ImgOp#HistogramShiftToGaussianCenter(wRef, overwrite=1)
 	endif
-	Note wref, "Histogram shift num = " + num2str(shift) + " [w -= num]"
+	if(WaveDims(wRef) == 3)
+		Note wref, "Histogram shift per layer (last layer num = " + num2str(shift) + ") [w -= num]"
+	else
+		Note wref, "Histogram shift num = " + num2str(shift) + " [w -= num]"
+	endif
 End
 
 /// @function TwoTraceCalcs
@@ -1112,24 +1142,35 @@ static Function TwoTraceCalcs()
 	DFREF currDF = GetDataFolderDFR()
 	string w1Str = GetWavesDataFolder(w1, 2)
 	string w2Str = GetWavesDataFolder(w2, 2)	
+	string inputStr = "wR = w1 - w2 "
+	Prompt inputStr, "Enter operation as wR = f(w1, w2) [e.g wR=w1-w2 or MatrixOP/O wR = w1/w2]"
+	DoPrompt "Operation between two traces", inputStr
+	if(V_flag) // User cancelled
+		return 1
+	endif
 	resNameStr = CreateDataObjectName(currDF, "ATH_op", 1, 0, 1)
 	Duplicate w1, currDF:$resNameStr
-	WAVE wR = currDF:$resNameStr	
+	WAVE wR = currDF:$resNameStr
 	string wResStr = GetWavesDataFolder(wR, 2)
-	string inputStr = "wR = w1 - w2 "	
-	Prompt inputStr, "Enter operation as wR = f(w1, w2) [e.g wR=w1-w2 or MatrixOP wR = w1/w2]"
-	DoPrompt "Operation between two traces", inputStr
-	if(!V_flag)
-		cmdStr = ReplaceString("w1", inputStr, w1Str)
-		cmdStr = ReplaceString("w2", cmdStr, w2Str)
-		cmdStr = ReplaceString("wR", cmdStr, wResStr, 0, 1) // Esssential otherwise all w are replaced!
-		Execute/Q/Z cmdStr
-		noteStr = "Operation: " + inputStr + "\n"
-		noteStr += "wR->"+wResStr + "\n"	
-		noteStr += "w1->"+w1Str + "\n"
-		noteStr += "w2->"+w2Str + "\n"
-		Note wR, noteStr
+	// Substitute through placeholders, case-sensitively, so that "w1", "w2" or "wR" inside the paths are not replaced
+	string tokRStr = num2char(1) + "R", tok1Str = num2char(1) + "1", tok2Str = num2char(1) + "2"
+	cmdStr = ReplaceString("wR", inputStr, tokRStr, 1)
+	cmdStr = ReplaceString("w1", cmdStr, tok1Str, 1)
+	cmdStr = ReplaceString("w2", cmdStr, tok2Str, 1)
+	cmdStr = ReplaceString(tokRStr, cmdStr, wResStr, 1)
+	cmdStr = ReplaceString(tok1Str, cmdStr, w1Str, 1)
+	cmdStr = ReplaceString(tok2Str, cmdStr, w2Str, 1)
+	Execute/Q/Z cmdStr
+	if(V_flag) // the command failed: don't leave a copy of w1 labelled as the result
+		print "Operation failed: " + cmdStr
+		KillWaves/Z wR
+		return -1
 	endif
+	noteStr = "Operation: " + inputStr + "\n"
+	noteStr += "wR->"+wResStr + "\n"
+	noteStr += "w1->"+w1Str + "\n"
+	noteStr += "w2->"+w2Str + "\n"
+	Note wR, noteStr
 	return 0
 End
 
@@ -1148,7 +1189,7 @@ static Function QuickTextAnnotation()
 	if(V_flag)
 		return 1
 	endif
-	fSize = str2num(StringFromList(fSize, fSizeList))
+	fSize = str2num(StringFromList(fSize - 1, fSizeList)) // the popup returns 1..n
 	ATH_Graph#TextAnnotationOnTopGraph(textStr, fSize = fSize, color = color)
 	return 0
 End
@@ -1232,7 +1273,8 @@ static Function DeleteBigWaves()
 	
 	// Here clear the empty entries
 	variable i
-	for(i = nwaves - 1; i > 0; i--) // we have to do it backwards!
+	// we have to do it backwards! Count the rows now: the user may have deleted some.
+	for(i = DimSize(waveNamesW, 0) - 1; i >= 0; i--)
 		if(!strlen(waveNamesW[i]))
 			DeletePoints i, 1, waveNamesW
 			DeletePoints i, 1, waveSizesW
@@ -1260,7 +1302,7 @@ static Function DeleteBigWavesDisplayed()
 	variable minFileSizeMB = 100 // Threshhold in MB
 	Prompt minFileSizeMB, "Enter threshold value in MegaBytes (MB)"
 	DoPrompt "Delete big files", minFileSizeMB
-	if(minFileSizeMB <= 0)
+	if(minFileSizeMB <= 0 || V_flag)
 		return 1
 	endif
 	ATH_DFR#FindBigWaves(minFileSizeMB)
@@ -1308,9 +1350,9 @@ static Function PixelateSingleImageOrStack()
 			print "Truncate ny: ", num2str(trunc(ny))			
 		endif
 		if(!ATH_Num#IntegerQ(nz))
-			print "Truncate nz: ", num2str(trunc(nz))			
+			print "Truncate nz: ", num2str(trunc(nz))
 		endif
-		ATH_ImgOp#PixelateImageStack(wRef, nx, ny, nz)
+		ATH_ImgOp#PixelateImageStack(wRef, trunc(nx), trunc(ny), trunc(nz))
 	elseif(WaveDims(wRef) == 2)
 		Prompt nx, "Pixelate X:"
 		Prompt ny, "Pixelate Y:"
@@ -1322,9 +1364,9 @@ static Function PixelateSingleImageOrStack()
 			print "Truncate nx: ", num2str(trunc(nx))
 		endif
 		if(!ATH_Num#IntegerQ(ny))
-			print "Truncate ny: ", num2str(trunc(ny))			
-		endif		
-		ATH_ImgOp#PixelateImage(wRef, nx, ny)
+			print "Truncate ny: ", num2str(trunc(ny))
+		endif
+		ATH_ImgOp#PixelateImage(wRef, trunc(nx), trunc(ny))
 	else
 		Abort "Operation needs an image or an image stack"
 	endif
@@ -1359,6 +1401,11 @@ End
 /// @returns Igor status code: zero on completion; nonzero reports cancellation, invalid input, or failure.
 static Function ImgRemoveBackground([variable w3d]) // ImageRemoveBackground is an Igor operation
 	WAVE wRef = ATH_Graph#TopImageToWaveRef()
+	string grfName = WinName(0, 1, 1)
+	// If there is a marquee use it to mask the wave. Read it before the dialog:
+	// Igor kills the marquee when a dialog opens.
+	string maskPathStr = ATH_Marquee#MarqueeToMask() // "" if there is no marquee
+	variable isMask = strlen(maskPathStr)
 	variable order = 1
 	variable doFullStack = 2
 	if(WaveDims(wRef) == 3)
@@ -1369,29 +1416,39 @@ static Function ImgRemoveBackground([variable w3d]) // ImageRemoveBackground is 
 		Prompt order, "Background order (plane = 1, op. overwrites destination wave)"
 		DoPrompt "Background subtraction ", order
 	endif
-	
+
 	order = trunc(order)
 	if(V_flag || order < 1 || order > 12)
+		if(isMask) // remove the mask and its rectangle
+			KillWaves/Z $maskPathStr
+			SetDrawLayer/W=$grfName ProgFront
+			DrawAction/W=$grfName delete
+			SetDrawLayer/W=$grfName UserFront
+		endif
 		return -1
 	endif
 	ATH_DFR#BackupWaveInWaveDFQ(wRef)
 	string noteStr = note(wRef)
-	
-	// If there is a marquee use it to mask the wave
-	// Return 1 for successful Mask creation, 0 otherwise
-	string maskPathStr = ATH_Marquee#MarqueeToMask() // If there is no Marquee isMask is Nan. !NaN = 0
-	variable isMask = strlen(maskPathStr)
+	Note/K wRef // ATH_ImgOp#ImgRemoveBackground adds its own line; the old note is put back once, below
+
 	variable gLayer = ATH_Graph#GetgLayer("")
-	if(doFullStack==2) // apply to the whole stack OR a single 2D wave 
-		ATH_ImgOp#ImgRemoveBackground(wRef, order = order, layerN = - 1, useMask = isMask)	
+	if(gLayer < 0) // no athina slider: use the plane shown in the graph
+		gLayer = ATH_ImgOp#GetLayerIndex(grfName)
+		gLayer = numtype(gLayer) ? 0 : gLayer
+	endif
+	if(doFullStack==2) // apply to the whole stack OR a single 2D wave
+		ATH_ImgOp#ImgRemoveBackground(wRef, order = order, layerN = - 1, useMask = isMask)
 	elseif(doFullStack==1) // apply to one layer of a stack
 		ATH_ImgOp#ImgRemoveBackground(wRef, order = order, layerN = gLayer, useMask = isMask)
 	else
+		Note/K wRef, noteStr
 		print "--> Check ATH_Launch#ImgRemoveBackground <--"
 		return -1
 	endif
-	Note wRef, "\nImageRemoveBackground/P=" + num2str(order) + "\n" + noteStr
-	KillWaves/Z $maskPathStr
+	Note/K wRef, noteStr + note(wRef)
+	if(isMask)
+		KillWaves/Z $maskPathStr
+	endif
 	return 0
 End
 
@@ -1404,23 +1461,33 @@ End
 /// @returns Igor status code: zero on completion; nonzero reports cancellation, invalid input, or failure.
 static Function FlattenImage()
 	WAVE wRef = ATH_Graph#TopImageToWaveRef()
-	variable kernelN = 2^5, iterN = 1
+	variable kernelN = 31, iterN = 1 // odd: an even kernel shifts the background by a pixel
 	string method, kind, notestr
 	string msg = "Flatten: img-bkg (layer-wise)"
 	Prompt method, "Method", popup, "gauss;avg;median;max;min"
 	Prompt kind, "Background type", popup, "additive;multiplicative"
-	Prompt kernelN, "Kernel size"
+	Prompt kernelN, "Kernel size (odd)"
 	Prompt iterN, "Iterations"
 	DoPrompt msg, method, kind, kernelN, iterN
-	// Create backup here
-	
-	// Resolve the 
+	if(V_flag) // User cancelled
+		return -1
+	endif
+	kernelN = trunc(kernelN)
+	if(!mod(kernelN, 2))
+		kernelN += 1
+		print "Flatten: kernel size set to the odd value " + num2str(kernelN)
+	endif
+	// Create backup here, then flatten
 	if(WaveDims(wRef) == 2)
 		ATH_ImgOp#BackupTopImage()
-		ATH_ImgOp#FlattenImage(wRef, method, kind, kernelN, iterN, overwrite = 1)
+		if(ATH_ImgOp#FlattenImage(wRef, method, kind, kernelN, iterN, overwrite = 1))
+			return -1
+		endif
 	elseif(WaveDims(wRef) == 3)
 		ATH_ImgOp#BackupTopImage()
-		ATH_ImgOp#FlattenImage3D(wRef, method, kind, kernelN, iterN, overwrite = 1)
+		if(ATH_ImgOp#FlattenImage3D(wRef, method, kind, kernelN, iterN, overwrite = 1))
+			return -1
+		endif
 	else
 		return -1
 	endif
@@ -1563,8 +1630,12 @@ End
 /// @returns Zero after completing the operation.
 static Function DeleteBackupWave([string grfName])
 	grfName = SelectString(ParamIsDefault(grfName) ? 0: 1, WinName(0, 1, 1), grfName)
-	WAVE wref = ATH_Graph#TopGraphToWaveRef(grfName=grfName)
-	WAVE/Z wRefBck = $(NameOfWave(wRef) + ksATHBackupWaveExtention)
+	WAVE/Z wref = ATH_Graph#TopGraphToWaveRef(grfName=grfName)
+	if(!WaveExists(wRef))
+		return -1
+	endif
+	DFREF wDFR = GetWavesDataFolderDFR(wRef) // the backup sits next to the wave
+	WAVE/Z/SDFR=wDFR wRefBck = $(NameOfWave(wRef) + ksATHBackupWaveExtention)
 	if(WaveExists(wRefBck))
 		Killwaves/Z wRefBck
 	endif
@@ -1605,12 +1676,12 @@ End
 static Function DrawSavedROIOnGraph(string grfName, WAVE wRef, [variable bypass])
 	/// Draw the ROI saved in wRef on grfName
 	/// set bypass to draw ROI on any graph
-	DoWindow/F grfName	
+	DoWindow/F $grfName
 	SetDrawLayer/W=$grfName UserFront
 	// Do we mathch saved ROI reference and wave displayed in grfName?
 	WAVE/Z w1 = $StringByKey("WavePath", note(wRef), ":", "\n")
 	WAVE/Z w2 = ATH_Graph#TopGraphToWaveRef(grfName=grfName)
-	if(!WaveRefsEqual(w1,w2) && !bypass)
+	if(WaveRefsEqual(w1,w2) || bypass)
 		Execute/Q/Z/P StringByKey("DrawEnv", note(wRef), ":", "\n")
 		Execute/Q/Z/P StringByKey("DrawCmd", note(wRef), ":", "\n")
 	endif
@@ -1656,9 +1727,9 @@ End
 static Function ImageResample()
 	// Resample and offset image
 	string msg = "Resample and offset image"
-	string funcMethodList = "None;bilinear;nn;cubic;spline;sinc"
-	variable funcMethod = 2, xOffset = 0,  yOffset = 0, imgSel = 2, xscale = 1, yscale = 1
-	Prompt funcMethod, "Interpolatiing method", popup, "bilinear;nn;cubic;spline;sinc" // bilinear = 1
+	string funcMethodList = "bilinear;nn;cubic;spline;sinc" // same list for the popup and the lookup
+	variable funcMethod = 1, xOffset = 0,  yOffset = 0, imgSel = 2, xscale = 1, yscale = 1
+	Prompt funcMethod, "Interpolatiing method", popup, funcMethodList // bilinear = 1
 	Prompt xOffset, "x-offset"
 	Prompt yOffset, "y-offset"
 	Prompt xscale, "Scale factor (x)"
@@ -1669,7 +1740,6 @@ static Function ImageResample()
 		return 0
 	endif
 	WAVE wRef = ATH_Graph#TopGraphToWaveRef()
-	string waveNoteStr = note(wRef)
 	if(imgSel != 2) // If any of the scales is zero, select an image to match dims
 		msg = "Select a 2D or 3D to match lateral dimensions"
 		string selectWaveStr = StringFromList(0, ATH_Dialog#SelectWavesInModalDataBrowser(msg))
@@ -1686,7 +1756,10 @@ static Function ImageResample()
 	endif
 	string resampledWaveName = ATH_ImgOp#ImageResampling(wRef, StringFromList(funcMethod-1, funcMethodList), xOffset, yOffset,\
 	xscale = xscale, yscale = yscale)
-	Note wRef, waveNoteStr
+	if(!strlen(resampledWaveName))
+		print "Resample image: nothing done (it needs a 2D image)."
+		return NaN
+	endif
 	//Copyscales/I wRef, $resampledWaveName
 	return 0
 End
@@ -1841,8 +1914,7 @@ static Function ImageSmooth3D([string grfName])
 		return 0
 	endif
 	variable npts = floor(pi*radius^2)
-	variable totalPnts = numpnts(wRef)
-	npts = npts > totalPnts ? npts : npts
+	npts = min(npts, DimSize(wRef, 0) * DimSize(wRef, 1)) // Loess works on one image (layer) at a time
 	
 	// Filter parameters
 	
@@ -1899,48 +1971,42 @@ static Function SmoothWave([string grfName])
 	if(V_flag)
 		return 0
 	endif
-	string commandStr = "Smooth " + StringFromList(method,"dummy; ;/B ;/S ;/M ")
-	
-	// Filter parameters
-	
-		
-	if(dim >= 0)
-		dim = dim > 4 ? -1 : dim
-		commandStr += "/DIM="+num2str(dim) + " "
-	endif
-	
-	if(method == 1) // box
+	// Build the flags first, each with its value, then /DIM, then the number of points
+	string commandStr = "Smooth"
+	if(method == 1) // binomial (Gaussian)
 		points = (points < 4) ? 3 : points
-		commandStr += num2str(points)
-	elseif(method == 2)
+	elseif(method == 2) // sliding average (box)
+		commandStr += "/B"
 		points = (points < 2) ? 2 : points
 		if(!mod(points,2))
-			commandStr += "/EVEN "
+			commandStr += "/EVEN"
 		endif
-		commandStr += num2str(points)
-	elseif(method == 3)
+	elseif(method == 3) // Savitzky-Golay: an odd number of points, 5 to 25 (7 to 25 for order 4)
 		if(SGorder==1)
-			points = points < 5 ? 5 : points
-			points = points > 5 ? 25 : points
-			commandStr += "=2 " + num2str(points)
+			commandStr += "/S=2"
+			points = limit(round(points), 5, 25)
 		elseif(SGorder==2)
-			points = points < 7 ? 7 : points
-			points = points > 5 ? 25 : points
-			commandStr += "=4 " + num2str(points)
+			commandStr += "/S=4"
+			points = limit(round(points), 7, 25)
 		else
 			Abort
 		endif
-	elseif(method == 4)
+		points += !mod(points, 2) // make it odd
+	elseif(method == 4) // running median
+		commandStr += "/M=0" // /M needs a value: 0 replaces every value with the running median
 		points = points < 2 ? 2 : points
 		points = points > 32767 ? 32767 : points
 		percentile = (percentile > 0 && percentile < 100) ? percentile : 50
 		if(percentile!=50)
-			commandStr += "=0/MPCT="+num2str(percentile) // =0 to add to /M
+			commandStr += "/MPCT="+num2str(percentile)
 		endif
-		commandStr += " " + num2str(points)
 	else
 		Abort
 	endif
+	if(dim >= 0 && dim <= 3) // Smooth accepts /DIM=-1 to 3
+		commandStr += "/DIM="+num2str(dim)
+	endif
+	commandStr += " " + num2str(points)
 	
 	if(overwrite-2)
 		ATH_DFR#BackupWaveInWaveDF(wRef) // backup the wave
@@ -1970,19 +2036,18 @@ static Function XMLDMapFit([string grfName])
 		return 1 // User cancelled
 	endif	
 	string msg = "Fit XM(N)L map"
-	variable firstAngle = -90, anglestep = 15, fastfit = 1, FoVRot = 0
+	variable firstAngle = -90, anglestep = 15, FoVRot = 0
 	Prompt firstAngle, "First angle in stack (deg)"
 	Prompt anglestep, "Angle step (deg)"
-	Prompt fastfit, "Fast fit?", popup, "Yes;No" // Yes = 1, No = 2!
 	Prompt FoVRot, "FoV rotation"
-	DoPrompt msg, firstAngle, anglestep, fastfit, FoVRot
+	DoPrompt msg, firstAngle, anglestep, FoVRot
 	if(V_flag)
 		return 0
 	endif
 	if(FoVRot)
 		firstAngle += FoVRot
 	endif
-	ATH_MagDom#FitXMLDMap(wRef, firstAngle = firstAngle, anglestep = anglestep, fastfit = fastfit)
+	ATH_MagDom#FitXMLDMap(wRef, firstAngle = firstAngle, anglestep = anglestep)
 	return 0
 End
 
@@ -2008,6 +2073,16 @@ static Function InteractiveXMLDFitInpection([string grfName])
 	endif	
 	variable firstAngle = str2num(firstAngleStr)
 	variable angleStep = str2num(angleStepStr)
+	// The inspection needs the source stack and the _offset and _amplitude maps
+	SplitString/E="Source:[ \\t]*([^\\r\\n]+)" noteStr, sourceStr
+	WAVE/Z wSrc = $TrimString(sourceStr)
+	DFREF wdfr = GetWavesDataFolderDFR(wRef)
+	WAVE/Z/SDFR=wdfr wOff = $(NameOfWave(wRef) + "_offset")
+	WAVE/Z/SDFR=wdfr wAmp = $(NameOfWave(wRef) + "_amplitude")
+	if(!WaveExists(wSrc) || WaveDims(wSrc) != 3 || !WaveExists(wOff) || !WaveExists(wAmp))
+		print "Cannot find the source stack or the _offset/_amplitude maps of " + GetWavesDataFolder(wRef,2)
+		return -1
+	endif
 	//Launch here
 	ATH_MagDom#InteractiveXMLDFitInspection(wRef, firstAngle = firstAngle, angleStep = angleStep)
 	return 0

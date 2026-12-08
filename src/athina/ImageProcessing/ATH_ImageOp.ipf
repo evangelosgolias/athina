@@ -569,13 +569,14 @@ static Function ImageRotateAndScale(WAVE wRef, variable angle, [variable backup,
 	variable dx = DimDelta(wRef, 0)
 	variable dy = DimDelta(wRef, 1)
 	variable dz = DimDelta(wRef, 2)
-	string noteStr = ""
+	string noteStr = "", oldNoteStr = note(wRef)
 	if(flipY)
 		FlipColsAllLayers(wRef) // flip the y-axis of every layer
 		noteStr += "Flipped  y-axis (rows)\n"
 	endif
 	ImageRotate/O/E=0/A=(-angle) wRef
 	noteStr +="Image rotated by " + num2str(angle) + " deg\n"
+	Note/K wRef, oldNoteStr // keep the note once, whatever ImageRotate does with it
 	Note wRef, noteStr
 	// Keep the offset and pixel size of the source (per point) to preserve on-image distances.
 	SetScale/P x, x0, dx, wRef
