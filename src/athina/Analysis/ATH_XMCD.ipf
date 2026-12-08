@@ -98,7 +98,11 @@ static Function CalculateXMCD(WAVE w1, WAVE w2)
 	endif
 	DFREF currDFR = GetDataFolderDFR()
 	string saveWaveName = CreatedataObjectName(currDFR, "xmcd_", 1, 0, 5)
-	MatrixOP $saveWaveName = (w1 - w2)/(w1 + w2)
+	if((WaveType(w1) & 0x06) && (WaveType(w2) & 0x06))
+		MatrixOP $saveWaveName = (w1 - w2)/(w1 + w2)
+	else // integer images: compute in floating point (unsigned differences would wrap)
+		MatrixOP $saveWaveName = (fp32(w1) - fp32(w2))/(fp32(w1) + fp32(w2))
+	endif
 	CopyScales w1, $saveWaveName
 	string noteStr = "ATH_Magnetism#CalculateXMCD("+ GetWavesDataFolder(w1,2) + ","+\
 	GetWavesDataFolder(w2,2) +")\n"
@@ -121,11 +125,14 @@ static Function StackToXMCD(WAVE w3d, [string wnameStr])
 	if(DimSize(w3d, 2) != 2)
 		return 1
 	endif	
-	if(WaveType(w3d) & 0x10) // if int16
-		Redimension/S w3d
+	// Work on float copies of the layers: the source stack is left as it is
+	if(WaveType(w3d) & 0x04)
+		MatrixOP/FREE w1 = layer(w3d,0)
+		MatrixOP/FREE w2 = layer(w3d,1)
+	else
+		MatrixOP/FREE w1 = fp32(layer(w3d,0))
+		MatrixOP/FREE w2 = fp32(layer(w3d,1))
 	endif
-	MatrixOP/FREE w1 = layer(w3d,0)
-	MatrixOP/FREE w2 = layer(w3d,1)	
 	if(ParamIsDefault(wnameStr))
 		MatrixOP/O wXMCD = (w1-w2)/(w1+w2)
 	else
@@ -152,20 +159,24 @@ static Function CalculateXMCD3D(WAVE w3d1, WAVE w3d2)
 	if((DimSize(w3d1, 0) != DimSize(w3d2, 0)) || (DimSize(w3d1, 1) != DimSize(w3d2, 1)) )
 		return -1
 	endif
-	if(WaveType(w3d1) & 0x10) // If WORD (int16)
-		Redimension/S w3d1
+	// Integer stacks: compute on float copies (unsigned differences would wrap); the source stacks are left as they are
+	if(WaveType(w3d1) & 0x06)
+		WAVE w1F = w3d1
+	else
+		MatrixOP/FREE w1F = fp32(w3d1)
 	endif
-
-	if(WaveType(w3d2) & 0x10) // If WORD (int16)
-		Redimension/S w3d2
+	if(WaveType(w3d2) & 0x06)
+		WAVE w2F = w3d2
+	else
+		MatrixOP/FREE w2F = fp32(w3d2)
 	endif
 	DFREF currDFR = GetDataFolderDFR()
 	string saveWaveName = CreatedataObjectName(currDFR, "XMCD_3d", 1, 0, 1)
 	variable timerRefNum = StartMSTimer
 	if(DimSize(w3d1, 2) > 99)
-		MatrixOP/NTHR=2 $saveWaveName = (w3d1 - w3d2)/(w3d1 + w3d2)
+		MatrixOP/NTHR=2 $saveWaveName = (w1F - w2F)/(w1F + w2F)
 	else
-		MatrixOP $saveWaveName = (w3d1 - w3d2)/(w3d1 + w3d2)
+		MatrixOP $saveWaveName = (w1F - w2F)/(w1F + w2F)
 	endif
 	string noteStr = "XMC(L)D = (w1 - w2)/(w1 + w2)\nw1: " + GetWavesDataFolder(w3d1,2) + "\nw2: " + GetWavesDataFolder(w3d2,2)
 	CopyScales w3d1, $saveWaveName
@@ -333,10 +344,7 @@ End
 ///
 static Function MultiThreadXMLDComb(WAVE w3D)
 
-	if(!(WaveType(w3D) & 0x02 || WaveType(w3D) & 0x04))
-		Redimension/S w3D
-	endif
-	
+	// The worker converts integer layers to float: the source stack is left as it is
 	// Create a wave to hold wave references returned by DriftCorrelation_Worker.
 	variable numPlanes = DimSize(w3D,2), i, j, cnt = 0
 	string combStr = "", noteStr = ""
@@ -349,7 +357,7 @@ static Function MultiThreadXMLDComb(WAVE w3D)
 		endfor
 	endfor
 					
-	Make/WAVE/N=(ItemsInList(combStr)) ww	
+	Make/FREE/WAVE/N=(ItemsInList(combStr)) ww	
 	// Release the threads.
 	MultiThread ww = XMCDCalculation_Worker(w3D, StringFromList(p,combStr))
 	// At this point, ww holds wave references to numplanes free waves
@@ -361,10 +369,7 @@ static Function MultiThreadXMLDComb(WAVE w3D)
 	CopyScales w3D, saveDF:$combStackNameStr
 	Note saveDF:$combStackNameStr, "XMCD = (w0-w1)/(w0+w1) for (w0, w1)\n---* Stacked waves *---\n" + \
 	noteStr + "*--------------------------*\n"
-	// ww holds references to the free waves. By killing ww, we kill
-	// the last reference to the free waves which causes them to be
-	// automatically deleted.
-	KillWaves ww
+	// ww is a free wave: the layers it holds are released with it.
 End
 	
 // Multithreaded Registration
@@ -385,8 +390,13 @@ ThreadSafe static Function/WAVE XMCDCalculation_Worker(WAVE w3D, string idxStr)
 	SetDataFolder NewFreeDataFolder()
 	variable l0 = str2num(StringFromList(0, idxStr, ","))
 	variable l1 = str2num(StringFromList(1, idxStr, ","))	
-	MatrixOP/FREE w0 = layer(w3d, l0)
-	MatrixOP/FREE w1 = layer(w3d, l1)
+	if(WaveType(w3d) & 0x04)
+		MatrixOP/FREE w0 = layer(w3d, l0)
+		MatrixOP/FREE w1 = layer(w3d, l1)
+	else // float copies: integer differences would wrap
+		MatrixOP/FREE w0 = fp32(layer(w3d, l0))
+		MatrixOP/FREE w1 = fp32(layer(w3d, l1))
+	endif
 	MatrixOP/FREE xmcd = (w0-w1)/(w1+w0)
 	// Restore the current data folder
 	SetDataFolder dfSav

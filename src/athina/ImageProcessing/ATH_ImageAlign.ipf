@@ -52,7 +52,7 @@ static Function LinearDriftStackABCursors(WAVE w3d, WAVE wx, WAVE wy, [int intPx
 	/// Linear drift correction w3d using wx and wy displacements
 
 	intPx = ParamIsDefault(intPx) ? 1 : intPx
-	if(!(WaveType(w3d) & 0x02))
+	if(!(WaveType(w3d) & 0x06)) // integer data only: keep double precision
 		Redimension/S w3d
 	endif
 	variable i
@@ -175,16 +175,16 @@ static Function MultiThreadCorrelationDriftCorrection(WAVE w3D,
 	 WAVE w3DPart, variable layerN, [variable saveDrift, variable subpixel, variable method])
 	// method 0 - real correlation
 	// method 1 - phase correlation
-	if(!(WaveType(w3D) & 0x02))
+	if(!(WaveType(w3D) & 0x06)) // integer data only: keep double precision
 		Redimension/S w3D
 	endif
-	if(!(WaveType(w3DPart) & 0x02))
+	if(!(WaveType(w3DPart) & 0x06)) // integer data only: keep double precision
 		Redimension/S w3DPart
 	endif
 	
 	// Create a wave to hold wave references returned by DriftCorrelation_Worker.
 	variable numPlanes = DimSize(w3D,2)
-	Make/WAVE/N=(numPlanes) ww	
+	Make/FREE/WAVE/N=(numPlanes) ww	
 	
 	if(saveDrift)
 		DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF(skATH_SaveImageStackDriftCorrections)
@@ -223,7 +223,44 @@ static Function MultiThreadCorrelationDriftCorrection(WAVE w3D,
 	// ww holds references to the free waves. By killing ww, we kill
 	// the last reference to the free waves which causes them to be
 	// automatically deleted.
-	KillWaves/Z ww, M_ImagePlane
+	KillWaves/Z M_ImagePlane
+End
+
+/// @function SubPixelPeakOffset
+/// @brief Sub-pixel offset of a correlation peak along one axis, from the peak and its two neighbours.
+/// @details
+/// sincPeak = 1: phase-correlation peak (sinc-like), offset = c1/(c1 + c0) towards the larger
+/// neighbour c1 (Foroosh et al., IEEE TIP 11, 188 (2002)); exact for an ideal peak.
+/// sincPeak = 0: 3-point Gaussian fit, or a parabola if a value is not positive.
+/// @returns The offset in pixels from the peak, in [-1, 1].
+ThreadSafe static Function SubPixelPeakOffset(variable cm, variable c0, variable cp, variable sincPeak)
+	variable c1, sgn, den, offset = 0
+	if(sincPeak)
+		cm = abs(cm)
+		c0 = abs(c0)
+		cp = abs(cp)
+		if(cp >= cm)
+			c1 = cp
+			sgn = 1
+		else
+			c1 = cm
+			sgn = -1
+		endif
+		if(c0 + c1 > 0)
+			offset = sgn * c1 / (c1 + c0)
+		endif
+	elseif(cm > 0 && c0 > 0 && cp > 0)
+		den = 2 * (ln(cm) - 2 * ln(c0) + ln(cp))
+		if(den != 0)
+			offset = (ln(cm) - ln(cp)) / den
+		endif
+	else
+		den = 2 * (cm - 2 * c0 + cp)
+		if(den != 0)
+			offset = (cm - cp) / den
+		endif
+	endif
+	return numtype(offset) ? 0 : limit(offset, -1, 1)
 End
 
 /// @function DriftCorrelationPartition_Worker
@@ -251,38 +288,16 @@ ThreadSafe static Function/WAVE DriftCorrelationPartition_Worker(WAVE w3D, WAVE 
 	Wave M_ImagePlane
 	MatrixOP/O/FREE correlationW = correlate(w3DPartRef, scale(M_ImagePlane, 0 , 1), 0)
 	ImageStats correlationW
-	if(subpixel)
-		variable rows = DimSize(M_ImagePlane,0), cols = DimSize(M_ImagePlane,1)
-		variable pmin, pmax, qmin, qmax, fitWidthPixels = 20
-		pmin = max(0,V_MaxRowLoc - fitWidthPixels)
-		pmax = min(V_MaxRowLoc + fitWidthPixels, rows-1)
-		qmin = max(0, V_MaxColLoc - fitWidthPixels)
-		qmax = min(V_MaxColLoc + fitWidthPixels, cols-1)
-		try
-			variable V_FitError = 0
-			variable V_FitQuitReason = 0
-			CurveFit/Q Gauss2D  correlationW[pmin,pmax][qmin,qmax] /D; AbortOnRTE
-			WAVE W_coef
-			pdrift = refP - W_coef[2]
-			qdrift = refQ - W_coef[4]
-		catch
-			variable err = GetRTError(1)
-			print "Curve fit runtime error in layer " + num2str(plane),   GetErrMessage(err, 3)
-			pdrift = refP - V_MaxRowLoc
-			qdrift = refQ - V_MaxColLoc
-		endtry
-		// V_FitQuitReason is zero if the fit terminated normally, 
-		// 1 if the iteration limit was reached, 
-		// 2 if the user stopped the fit, or 
-		// 3 if the limit of passes without decreasing chi-square was reached.
-		if(V_FitError)
-			print "Fit error code = " , V_FitQuitReason, " in plane ", num2str(plane)
-			pdrift = refP - V_MaxRowLoc
-			qdrift = refQ - V_MaxColLoc
-		endif		
-	else
-		pdrift = refP - V_MaxRowLoc
-		qdrift = refQ - V_MaxColLoc
+	pdrift = refP - V_MaxRowLoc
+	qdrift = refQ - V_MaxColLoc
+	if(subpixel) // refine the peak from its neighbours (3-point Gaussian)
+		variable i0 = V_MaxRowLoc, j0 = V_MaxColLoc
+		if(i0 > 0 && i0 < DimSize(correlationW, 0) - 1)
+			pdrift -= SubPixelPeakOffset(correlationW[i0-1][j0], correlationW[i0][j0], correlationW[i0+1][j0], 0)
+		endif
+		if(j0 > 0 && j0 < DimSize(correlationW, 1) - 1)
+			qdrift -= SubPixelPeakOffset(correlationW[i0][j0-1], correlationW[i0][j0], correlationW[i0][j0+1], 0)
+		endif
 	endif
     	
 	if(WaveExists(wDC))
@@ -332,37 +347,16 @@ ThreadSafe static Function/WAVE DriftPhaseCorrelationPartition_Worker(WAVE w3D, 
 	ImageStats invFFT
 	variable pdrift,qdrift
 	variable rows = DimSize(M_ImagePlane,0), cols = DimSize(M_ImagePlane,1)
-	if(subpixel)
-		variable pmin, pmax, qmin, qmax, fitWidthPixels = 20
-		pmin = max(0,V_MaxRowLoc - fitWidthPixels)
-		pmax = min(V_MaxRowLoc + fitWidthPixels, rows-1)
-		qmin = max(0, V_MaxColLoc - fitWidthPixels)
-		qmax = min(V_MaxColLoc + fitWidthPixels, cols-1)
-		try	
-			variable V_FitError = 0
-			variable V_FitQuitReason = 0		
-			CurveFit/Q Gauss2D  invfft[pmin,pmax][qmin,qmax] /D; AbortOnRTE
-			WAVE W_coef
-			pdrift = W_coef[2] - rows/2
-			qdrift = W_coef[4] - cols/2			
-		catch
-			variable err = GetRTError(1)
-			print "Curve fit runtime error in layer " + num2str(plane),   GetErrMessage(err, 3)
-			pdrift = V_MaxRowLoc - rows/2
-			qdrift = V_MaxColLoc - cols/2
-		endtry
-		// V_FitQuitReason is zero if the fit terminated normally, 
-		// 1 if the iteration limit was reached, 
-		// 2 if the user stopped the fit, or 
-		// 3 if the limit of passes without decreasing chi-square was reached.
-		if(V_FitError)
-			print "Fit error code = " , V_FitQuitReason, " in plane ", num2str(plane)
-			qdrift = V_MaxRowLoc - rows/2
-			qdrift = V_MaxColLoc - cols/2
-		endif			
-	else
-		pdrift = V_MaxRowLoc - rows/2
-		qdrift = V_MaxColLoc - cols/2
+	pdrift = V_MaxRowLoc - rows/2
+	qdrift = V_MaxColLoc - cols/2
+	if(subpixel) // refine the sinc-like peak from its neighbours (Foroosh et al. 2002)
+		variable i0 = V_MaxRowLoc, j0 = V_MaxColLoc
+		if(i0 > 0 && i0 < DimSize(invFFT, 0) - 1)
+			pdrift += SubPixelPeakOffset(invFFT[i0-1][j0], invFFT[i0][j0], invFFT[i0+1][j0], 1)
+		endif
+		if(j0 > 0 && j0 < DimSize(invFFT, 1) - 1)
+			qdrift += SubPixelPeakOffset(invFFT[i0][j0-1], invFFT[i0][j0], invFFT[i0][j0+1], 1)
+		endif
 	endif
 	if(WaveExists(wDC))
 		wDC[0][plane] = pdrift
@@ -398,7 +392,8 @@ End
 /// @param saveDrift (optional) If nonzero, save the calculated per-layer drift parameters.
 /// @returns Zero after replacing the source stack with the registered result.
 static Function MultiThreadRegistrationDriftCorrection(WAVE w3D, 
-	 WAVE w3DPart, variable layerN, [variable RotZ, variable saveDrift])
+	 WAVE w3DPart, variable layerN, [variable RotZ, variable saveDrift, variable subpixel])
+	subpixel = ParamIsDefault(subpixel) ? 1 : subpixel // 0: shift by whole pixels
 
 	if(!(WaveType(w3D) & 0x02))
 		Redimension/S w3D
@@ -411,7 +406,7 @@ static Function MultiThreadRegistrationDriftCorrection(WAVE w3D,
 	MatrixOP/FREE w3DPart_n = scale(w3DPart,0,1)
 	// Create a wave to hold wave references returned by DriftCorrelation_Worker.
 	variable numPlanes = DimSize(w3D,2)
-	Make/WAVE/N=(numPlanes) ww	
+	Make/FREE/WAVE/N=(numPlanes) ww	
 	//
 	if(saveDrift)
 		DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF(skATH_SaveImageStackDriftCorrections)
@@ -428,15 +423,15 @@ static Function MultiThreadRegistrationDriftCorrection(WAVE w3D,
 		noteStr += " of " + GetWavesDataFolder(w3D, 2) + "\n"
 		Note/K wDC, noteStr 
 	endif	
-	// Get the reference layer from the partitioned wave
-	ImageTransform/P=(layerN) getPlane w3DPart
+	// Get the reference layer from the normalised partitioned wave, as the test layers
+	ImageTransform/P=(layerN) getPlane w3DPart_n
 	Wave M_ImagePlane // Reference layer
 	
 	Make/FREE/N=(DimSize(w3D,0),DimSize(w3D,1)) ATH_ROIMask
 	FastOp ATH_ROIMask = 1
 	// Release the threads.
 	MultiThreadingControl setMode=0	
-	MultiThread ww = DriftRegistrationPartition_Worker(w3D, w3DPart_n, M_ImagePlane, ATH_ROIMask, p, RotZ = RotZ, wDC = wDC)	
+	MultiThread ww = DriftRegistrationPartition_Worker(w3D, w3DPart_n, M_ImagePlane, ATH_ROIMask, p, RotZ = RotZ, wDC = wDC, subpixel = subpixel)	
 	MultiThreadingControl setMode=1	
 	// At this point, ww holds wave references to numplanes free waves
 	// created by DriftCorrelation_Worker.
@@ -446,7 +441,7 @@ static Function MultiThreadRegistrationDriftCorrection(WAVE w3D,
 	// ww holds references to the free waves. By killing ww, we kill
 	// the last reference to the free waves which causes them to be
 	// automatically deleted.
-	KillWaves ww, M_ImagePlane
+	KillWaves M_ImagePlane
 End
 
 // Multithreaded Drift Correction using Registration
@@ -461,7 +456,7 @@ End
 /// @param wDC (optional) Optional wave that receives or supplies per-layer drift parameters.
 /// @returns Reference to the result wave; a null wave reference indicates failure where supported.
 ThreadSafe static Function/WAVE DriftRegistrationPartition_Worker(WAVE w3D, WAVE w3DPart,
-					WAVE w3DPartRef, WAVE wROIMask, variable plane, [variable RotZ, WAVE/Z wDC])
+					WAVE w3DPartRef, WAVE wROIMask, variable plane, [variable RotZ, WAVE/Z wDC, variable subpixel])
 	
 	DFREF dfSav= GetDataFolderDFR()
 
@@ -477,6 +472,10 @@ ThreadSafe static Function/WAVE DriftRegistrationPartition_Worker(WAVE w3D, WAVE
 	endif
 	WAVE W_RegParams
 	Duplicate W_RegParams, ATH_RegParams
+	if(!subpixel) // whole-pixel shifts (dx, dy), as chosen in the dialog
+		ATH_RegParams[0] = round(ATH_RegParams[0])
+		ATH_RegParams[1] = round(ATH_RegParams[1])
+	endif
 	if(WaveExists(wDC))
 		wDC[][plane] = ATH_RegParams[p]
 	endif	
@@ -518,7 +517,7 @@ static Function MultiThreadApplySavedDriftCorrections(WAVE w3D, [WAVE/Z cDriftW]
 	endif
 
 	variable numPlanes = DimSize(w3D,2)
-	Make/WAVE/N=(numPlanes) ww	
+	Make/FREE/WAVE/N=(numPlanes) ww	
 		
 	Make/FREE/N=(DimSize(w3D,0),DimSize(w3D,1)) ATH_ROIMask
 	FastOp ATH_ROIMask = 1
@@ -544,7 +543,6 @@ static Function MultiThreadApplySavedDriftCorrections(WAVE w3D, [WAVE/Z cDriftW]
 	// ww holds references to the free waves. By killing ww, we kill
 	// the last reference to the free waves which causes them to be
 	// automatically deleted.
-	KillWaves ww
 	return 0
 End
 
@@ -598,7 +596,7 @@ static Function MultiThreadImageRegistration(WAVE w3D, variable ref)
 	
 	// Create a wave to hold wave references returned by DriftCorrelation_Worker.
 	variable numPlanes = DimSize(w3D,2)
-	Make/WAVE/N=(numPlanes) ww	
+	Make/FREE/WAVE/N=(numPlanes) ww	
 	// Get the reference layer from the partitioned wave
 	ImageTransform/P=(ref) getPlane w3D
 	WAVE M_ImagePlane // Reference layer
@@ -614,7 +612,7 @@ static Function MultiThreadImageRegistration(WAVE w3D, variable ref)
 	// ww holds references to the free waves. By killing ww, we kill
 	// the last reference to the free waves which causes them to be
 	// automatically deleted.
-	KillWaves ww, M_ImagePlane
+	KillWaves M_ImagePlane
 End
 
 /// @function ImageRegistration_Worker

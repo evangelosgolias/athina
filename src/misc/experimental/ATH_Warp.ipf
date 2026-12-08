@@ -51,7 +51,7 @@ static Function WarpControl()
 	variable/G dfr:lastIndex = 0
 	variable/G dfr:setGrid = 0
 
-	//variable/G dfr:flag = 0
+	variable/G dfr:flag = 0 // read by WarpGridHook on mouse up
 	variable/G dfr:gATH_driftStep = 1
 	variable/G dfr:gATH_dx = 0	
 	variable/G dfr:gATH_dy = 0	
@@ -219,35 +219,40 @@ static Function WarpGridHook(STRUCT WMWinHookStruct &s)
 	if(s.specialKeyCode)
 		NVAR/SDFR=dfr gATH_driftStep, gATH_dx, gATH_dy
 		WAVE/Z destW = $gATH_destStr
+		WAVE/Z/SDFR=dfr backUpWave, ath_diff // the running shift applies to the original image
+		WAVE/Z srcW = $gATH_srcWStr
+		if(!WaveExists(destW) || !WaveExists(backUpWave))
+			return 0
+		endif
 		switch(s.specialKeyCode)
 			case 100: //left arrow
 				gATH_dx -= gATH_driftStep
-				ImageInterpolate/APRM={1,0, gATH_dx,0,1,gATH_dy,1,0}/DEST=M_InterpolatedImage Affine2D destW
+				ImageInterpolate/APRM={1,0, gATH_dx,0,1,gATH_dy,1,0}/DEST=M_InterpolatedImage Affine2D backUpWave
 				Duplicate/O M_InterpolatedImage, destW
 				hookResult = 1
 				break
 			case 101: //right arrow
 				gATH_dx += gATH_driftStep
-				ImageInterpolate/APRM={1,0, gATH_dx,0,1,gATH_dy,1,0}/DEST=M_InterpolatedImage Affine2D destW
+				ImageInterpolate/APRM={1,0, gATH_dx,0,1,gATH_dy,1,0}/DEST=M_InterpolatedImage Affine2D backUpWave
 				Duplicate/O M_InterpolatedImage, destW
 				hookResult = 1
 				break
 			case 102: // up arrow
 				gATH_dy -= gATH_driftStep
-				ImageInterpolate/APRM={1,0,gATH_dx,0,1,gATH_dy,1,0}/DEST=M_InterpolatedImage Affine2D destW
+				ImageInterpolate/APRM={1,0,gATH_dx,0,1,gATH_dy,1,0}/DEST=M_InterpolatedImage Affine2D backUpWave
 				Duplicate/O M_InterpolatedImage, destW
 				hookResult = 1
 				break
 			case 103: // down arrow
 				gATH_dy += gATH_driftStep
-				ImageInterpolate/APRM={1,0,gATH_dx,0,1,gATH_dy,1,0}/DEST=M_InterpolatedImage Affine2D destW
+				ImageInterpolate/APRM={1,0,gATH_dx,0,1,gATH_dy,1,0}/DEST=M_InterpolatedImage Affine2D backUpWave
 				Duplicate/O M_InterpolatedImage, destW
 				hookResult = 1
 				break
 			default:
 				break
 		endswitch
-		if(hookResult)
+		if(hookResult && WaveExists(srcW) && WaveExists(ath_diff))
 			// has to be first so wXMCD, do not need rescaling
 			ath_diff = srcW-destW
 		endif
@@ -395,7 +400,7 @@ static Function ResolveTransformationMatrix(WAVE wv1,WAVE wv2)
 	MatrixLinearSolve/Z M_input, wv2
 	// Solution in M_b
 	WAVE M_b
-	if(!V_flag || (M_b[0]*M_b[1])==0)
+	if(V_flag != 0 || (M_b[0]*M_b[1])==0) // MatrixLinearSolve sets V_flag = 0 on success
 		print "Error "
 		return -1
 	endif

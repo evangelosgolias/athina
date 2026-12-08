@@ -377,7 +377,7 @@ Static Function BuildImageOpsCategory()
 	ATH_OperationsPanel#AddAction("Line fit", "ATH_BackgroundRemoval#RemovePolynomialLineFitBackground()", style=1)
 	ATH_OperationsPanel#AddAction("XPS bkg", "ATH_BackgroundRemover#BackgroundSubtractGUI()", style=1)
 	ATH_OperationsPanel#AddSection("Drift correction")
-	ATH_OperationsPanel#AddAction("Drift reg", "ATH_OperationsPanel#DriftRegistrationUsingAFeautre()", style=3)
+	ATH_OperationsPanel#AddAction("Drift reg", "ATH_Launch#ImageStackAlignmentUsingAFeature()", style=3)
 	ATH_OperationsPanel#AddAction("Linear", "ATH_Launch#LinearDriftCorrestionStackABCursors()")
 	ATH_OperationsPanel#AddAction("Linear N", "ATH_Launch#LinearDriftCorrestionPlanesABCursors()")
 	ATH_OperationsPanel#AddSection("Interactive")
@@ -395,7 +395,6 @@ Static Function BuildImageOpsCategory()
 	ATH_OperationsPanel#AddAction("XPS set", "ATH_Launch#XPSProfileFromDefaultSettings()")
 	ATH_OperationsPanel#AddSection("ROI")
 	ATH_OperationsPanel#AddAction("Z rect", "ATH_ZProfile#GraphMarqueeLaunchRectangle()")
-	ATH_OperationsPanel#AddAction("Z oval", "ATH_ZProfile#GraphMarqueeLaunchOval()")
 	ATH_OperationsPanel#AddAction("Rect ROI", "ATH_Marquee#SaveROICoordinatesToDatabase(rect=1)")
 	ATH_OperationsPanel#AddAction("Oval ROI", "ATH_Marquee#SaveROICoordinatesToDatabase()")
 	ATH_OperationsPanel#AddAction("ROI stats", "ATH_Marquee#GetMarqueeWaveStats()")
@@ -434,7 +433,7 @@ Static Function BuildAnalysisCategory()
 	ATH_OperationsPanel#AddAction("Combos", "ATH_Launch#XMCDCombinations()")
 	ATH_OperationsPanel#AddSection("Baseline/FastFit")
 	ATH_OperationsPanel#AddAction("Baselines", "ATH_Baselines#Initialise()")
-	ATH_OperationsPanel#AddAction("FastFit", "FastFit#Initialise()")
+	ATH_OperationsPanel#AddAction("FastFit", "ATH_FastFit#Initialise()")
 	return 0
 End
 
@@ -521,15 +520,9 @@ Static Function RunCommand(string commandStr)
 		endif
 	endif
 
-	Execute/P/Q/Z commandStr
-	variable err = GetRTError(1)
-	if(err)
-		string errMsg = GetErrMessage(err, 3)
-		Print "ATH Operations Panel command failed: " + commandStr
-		Print errMsg
-		DoAlert 0, "Command failed:\r" + commandStr + "\r\r" + errMsg
-		return err
-	endif
+	// Queued: it runs after this function returns, so GetRTError here could not see its errors.
+	// Without /Z Igor reports a failing command itself.
+	Execute/P/Q commandStr
 
 	return 0
 End

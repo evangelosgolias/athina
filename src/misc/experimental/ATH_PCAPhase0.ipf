@@ -230,6 +230,7 @@ static Function/WAVE WeightedSlab(WAVE w3d, WAVE rowW, WAVE colW, variable yFirs
 	variable first = DimSize(w3d, 0) * yFirst
 	Duplicate/FREE/R=[first, first + DimSize(slab, 0) - 1] rowW, slabW
 	MatrixOP/FREE weighted = scaleCols(scaleRows(replaceNaNs(slab, 0), slabW), colW)
+	weighted = numtype(weighted[p][q]) == 0 ? weighted[p][q] : 0 // a masked INF pixel gives INF*0 = NaN: zero it
 	return weighted
 End
 
@@ -874,7 +875,7 @@ static Function/DF TestCore(WAVE w3d, WAVE energies, variable preFirst, variable
 	WAVE W_eigenValues
 	Duplicate/FREE W_eigenValues, values
 	variable nComps = min(20, numpnts(values)), kElbow = ScreeElbow(values)
-	nKeep = nKeep < 1 ? kElbow : min(nKeep, nComps)
+	nKeep = nKeep < 1 ? min(kElbow, nComps) : min(nKeep, nComps) // only nComps score columns exist
 	nClasses = nClasses < 1 ? max(5, 2 * nKeep) : nClasses
 	printf "Log-scree elbow: %d component(s); clustering with %d, K=%d\r", kElbow, nKeep, nClasses
 
@@ -891,14 +892,21 @@ static Function/DF TestCore(WAVE w3d, WAVE energies, variable preFirst, variable
 	WAVE vectorsOdd = SortedVectors(Scatter(w3d, oddW, oddLayers, slabNy))
 	WAVE scoresOdd = Scores(w3d, oddW, oddLayers, vectorsOdd, nSplit, slabNy)
 	Make/FREE/D/N=(nComps) splitValues = NaN
+	variable jSplit, absR
 	printf "Comp  fraction  spatial AC  spectral AC  |even-odd r|\r"
 	for (i = 0; i < nComps; i += 1)
 		MatrixOP/FREE image = layer(scoreImages, i)
 		MatrixOP/FREE vector = col(vectors, i)
 		if (i < nSplit)
+			// Each half orders its components by its own eigenvalues, so close components can swap:
+			// take the best match among the odd-half components
 			MatrixOP/FREE scoreE = col(scoresEven, i)
-			MatrixOP/FREE scoreO = col(scoresOdd, i)
-			splitValues[i] = abs(FiniteCorrelation(scoreE, scoreO))
+			splitValues[i] = 0
+			for (jSplit = 0; jSplit < nSplit; jSplit += 1)
+				MatrixOP/FREE scoreO = col(scoresOdd, jSplit)
+				absR = abs(FiniteCorrelation(scoreE, scoreO))
+				splitValues[i] = absR > splitValues[i] ? absR : splitValues[i]
+			endfor
 		endif
 		printf "%4d  %8.2e  %10.3f  %11.3f  %12.3f\r", i + 1, values[i] / sum(values), LagCorrelation(image), LagCorrelation(vector), splitValues[i]
 	endfor
@@ -915,7 +923,7 @@ static Function/DF TestCore(WAVE w3d, WAVE energies, variable preFirst, variable
 	if (numtype(residualLimit) == 1)
 		print "Outliers: none left out of the clustering (outlierZ=inf)"
 	else
-		printf "Outliers: %d pixel(s) with residual/noise above %.4g (median %.4g) left out of the clustering\r", nValid - nClustered, residualLimit, StatsMedian(residualRatio)
+		printf "Outliers: %d pixel(s) with residual/noise above %.4g (median %.4g) left out of the clustering\r", nValid - nClustered, residualLimit, median(residualRatio) // median() skips the NaN of excluded pixels
 	endif
 	if (nClustered < nClasses)
 		SetDataFolder savedDFR

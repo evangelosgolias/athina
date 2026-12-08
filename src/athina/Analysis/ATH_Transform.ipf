@@ -90,16 +90,16 @@ static Function/C PhaseCorrelation(WAVE wRef, WAVE wTest, [variable subpixel,
 	ImageStats invFFT
 	variable pdrift,qdrift
 	variable rows = DimSize(wRef,0), cols = DimSize(wRef,1)
-	if(subpixel)
-		variable pmin, pmax, qmin, qmax, fitWidthPixels = max(10, max(rows, cols)*0.1)
-		pmax = max(0,V_MaxRowLoc - fitWidthPixels)
-		pmin = min(V_MaxRowLoc + fitWidthPixels, rows-1)
-		qmax = max(0, V_MaxColLoc - fitWidthPixels)
-		qmin = min(V_MaxColLoc + fitWidthPixels, cols-1)
-		CurveFit/Q Gauss2D  invfft[pmin,pmax][qmin,qmax] /D 
-		WAVE W_coef
-		pdrift = rows/2 - W_coef[2]
-		qdrift = cols/2 - W_coef[4]
+	if(subpixel) // refine the sinc-like peak from its neighbours (a Gauss2D fit was biased by up to ~0.9 px)
+		variable i0 = V_MaxRowLoc, j0 = V_MaxColLoc, dP = 0, dQ = 0
+		if(i0 > 0 && i0 < DimSize(invFFT, 0) - 1)
+			dP = ATH_ImgAlign#SubPixelPeakOffset(invFFT[i0-1][j0], invFFT[i0][j0], invFFT[i0+1][j0], 1)
+		endif
+		if(j0 > 0 && j0 < DimSize(invFFT, 1) - 1)
+			dQ = ATH_ImgAlign#SubPixelPeakOffset(invFFT[i0][j0-1], invFFT[i0][j0], invFFT[i0][j0+1], 1)
+		endif
+		pdrift = rows/2 - (V_MaxRowLoc + dP)
+		qdrift = cols/2 - (V_MaxColLoc + dQ)
 	else
 		pdrift = rows/2 - V_MaxRowLoc	
 		qdrift = cols/2 - V_MaxColLoc

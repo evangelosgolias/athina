@@ -88,12 +88,12 @@ static Function CreatelPanel()
 	SetDrawEnv/W=iBackgroundRemoval fsize= 13,fstyle= 1,textrgb= (1,12815,52428)
 	DrawText/W=iBackgroundRemoval 15,30,"Interactive background \r          removal"
 	SetDrawEnv textrgb= (2,39321,1)
-	Button iRBOverwriteAndClose,pos={22.00,40},size={120.00,20.00},title="Ovewrite & close",fSize=12,fColor=(65535,0,0),proc=ATH_iRBOverwriteAndClose
+	Button iRBOverwriteAndClose,pos={22.00,40},size={120.00,20.00},title="Ovewrite & close",fSize=12,fColor=(65535,0,0),proc=ATH_Background#OverwriteAndCloseButton
 
 	DrawText 10,120,"You can set a marquee or \r  use the whole image for \r    background removal\r"
 	//SetDrawEnv/W=iDriftCorrection dash= 3,fillpat= 0
 	Button iRBRemoveBackgroundButton,pos={32.00,120},size={100.00,20.00},fColor=(65535,65533,32768)
-	Button iRBRemoveBackgroundButton,title="Remove bckd",fSize=12,proc=ATH_iBackground#RemoveBackgroundButton	
+	Button iRBRemoveBackgroundButton,title="Remove bckd",fSize=12,proc=ATH_Background#RemoveBackgroundButton	
 	Button iRBSetMarqueeAreaButton,pos={32.00,155},size={100.00,20.00},title="Set marqueee"
 	Button iRBSetMarqueeAreaButton,fSize=12,fColor=(40969,65535,16385)//,proc=ATH_iRBSetMarqueeAreaButtonProc
 	Button iRBRestoreImageButton,pos={32.00,190.00},size={100.00,20.00},fColor=(32768,54615,65535)
@@ -104,10 +104,10 @@ static Function CreatelPanel()
 	SetVariable iRBPolynomialOrderSV,pos={10,225.00},size={150.00,20.00},fSize=12,value=PolyOrder,title="Polynomial order",limits={1,10,1}
 	//Tranfer info re dfr to controls
 	SetWindow $winNameStr#iBackgroundRemoval userdata(ATH_iImageBackgroundRemovalFolder) = "root:Packages:ATH_DataFolder:BackgroundRemoval:" + winNameStr
-	SetWindow $winNameStr#iBackgroundRemoval hook(iRBMyHook) = ATH_iBackgroundRemovalPanelHookFunction
+	SetWindow $winNameStr#iBackgroundRemoval hook(iRBMyHook) = ATH_Background#PanelHookFunction
 	// Set hook to the graph, killing the graph kills the iBackgroundRemoval linked folder
 	SetWindow $winNameStr userdata(ATH_iImageBackgroundRemovalFolder) = "root:Packages:ATH_DataFolder:BackgroundRemoval:" + winNameStr
-	SetWindow $winNameStr, hook(iRBMyHook) = ATH_iBackground#GraphHookFunction // Set the hook
+	SetWindow $winNameStr, hook(iRBMyHook) = ATH_Background#GraphHookFunction // Set the hook
 End
 
 /// @function GraphHookFunction

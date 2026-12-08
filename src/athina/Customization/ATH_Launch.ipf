@@ -398,9 +398,9 @@ static Function ImageStackAlignmentUsingAFeature() // Key function for the packa
 	DFREF dfrSave = $skATH_SaveImageStackDriftCorrections
 	WAVE/Z/SDFR=dfrSave wDC = ath_driftCorr
 	if(WaveExists(wDC) && (DimSize(wDC, 1) == DimSize(wRef, 2)))	
-		string methodStr = "Registration (sub-pixel); Correlation (pixel/sub-pixel); Phase Correlation (pixel/sub-pixel); Apply Saved Drift Corrections"
+		string methodStr = "Registration (pixel/sub-pixel); Correlation (pixel/sub-pixel); Phase Correlation (pixel/sub-pixel); Apply Saved Drift Corrections"
 	else
-		methodStr = "Registration (sub-pixel); Correlation (pixel/sub-pixel); Phase Correlation (pixel/sub-pixel)"
+		methodStr = "Registration (pixel/sub-pixel); Correlation (pixel/sub-pixel); Phase Correlation (pixel/sub-pixel)"
 	endif
 	
 	
@@ -439,7 +439,7 @@ static Function ImageStackAlignmentUsingAFeature() // Key function for the packa
 	variable nlayers = DimSize(wRef, 2)
 	if(method == 1)
 		ATH_ImgAlign#MultiThreadRegistrationDriftCorrection(wRef, partitionWave, layerN, RotZ = gATH_RotZ - 2, \
-			saveDrift = saveDrift - 2)
+			saveDrift = saveDrift - 2, subpixel = gATH_subpixel - 2)
 	elseif(method == 2 || method == 3)
 		ATH_ImgAlign#MultiThreadCorrelationDriftCorrection(wRef, partitionWave, layerN, saveDrift = (saveDrift == 1), \
 			method = gATH_method-2, subpixel = gATH_subpixel - 2)	
