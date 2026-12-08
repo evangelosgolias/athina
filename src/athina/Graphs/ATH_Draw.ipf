@@ -159,7 +159,9 @@ static Function ImageScaleBar(variable barlen, [string grfName])
 	if(kATH_ScaleBarRelFactorRed * xlen < barlen) // it looks bad
 		SetDrawLayer/W=$grfName UserFront	
 		DrawAction/W=$grfName getgroup = athScaleBar
-		DrawAction/W=$grfName delete = V_startPos, V_endPos
+		if(V_flag) // only if a scale bar exists: V_startPos/V_endPos are not set otherwise
+			DrawAction/W=$grfName delete = V_startPos, V_endPos
+		endif
 		SetDrawEnv/W=$grfName gstart,gname= athScaleBar
 		SetDrawEnv/W=$grfName xcoord= axrel,ycoord= axrel, fillfgc = (65535,0,0)
 		DrawRect/W=$grfName 0.95-sf, 0.925, 0.95, 0.95
@@ -168,7 +170,9 @@ static Function ImageScaleBar(variable barlen, [string grfName])
 	else 
 		SetDrawLayer/W=$grfName UserFront	
 		DrawAction/W=$grfName getgroup = athScaleBar
-		DrawAction/W=$grfName delete = V_startPos, V_endPos
+		if(V_flag) // only if a scale bar exists: V_startPos/V_endPos are not set otherwise
+			DrawAction/W=$grfName delete = V_startPos, V_endPos
+		endif
 		SetDrawEnv/W=$grfName gstart,gname= athScaleBar
 		SetDrawEnv/W=$grfName xcoord= axrel,ycoord= axrel
 		DrawRect/W=$grfName 0.95-sf, 0.925, 0.95, 0.95

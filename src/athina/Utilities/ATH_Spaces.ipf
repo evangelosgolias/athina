@@ -252,14 +252,18 @@ static Function ListBoxFunction(STRUCT WMListboxAction &LB_Struct)
 			// Press Option (Mac) or Alt (Windows) and click anywhere in the Listbox to
 			// pin the top window (show in all spaces).
 			if(LB_Struct.eventMod == 5)
-				winNameStr = WinName(1, 87, 0) // Top Window: Graph, Table, Layout, Notebook or Panel
-				SetWindow $winNameStr userdata(ATH_SpacesTag) = "ATH__PinnedWindow__ATH" // Assign special tag for pinned window			
+				winNameStr = WinName(1, 87, 1) // Top visible window (hidden windows of other spaces keep their index): Graph, Table, Layout, Notebook or Panel
+				if(strlen(winNameStr))
+					SetWindow $winNameStr userdata(ATH_SpacesTag) = "ATH__PinnedWindow__ATH" // Assign special tag for pinned window
+				endif			
 			endif
 			// Press Shift+Option (Mac) or Shift+Alt (Windows) and click in the Listbox to
 			// unpin the top window by setting an empty tag "" 
 			if(LB_Struct.eventMod == 7)
-				winNameStr = WinName(1, 87, 0) // Top Window: Graph, Table, Layout, Notebook or Panel
-				SetWindow $winNameStr userdata(ATH_SpacesTag) = "" // Assign special tag for pinned window			
+				winNameStr = WinName(1, 87, 1) // Top visible window (hidden windows of other spaces keep their index): Graph, Table, Layout, Notebook or Panel
+				if(strlen(winNameStr))
+					SetWindow $winNameStr userdata(ATH_SpacesTag) = "" // Assign special tag for pinned window
+				endif			
 			endif	
 			hookresult = 1
 			break
@@ -312,7 +316,7 @@ static Function ListBoxFunction(STRUCT WMListboxAction &LB_Struct)
 				gSelectedSpace = numSpaces - 1
 			endif
 			if(LB_Struct.eventMod == 9) // If CTRL+click or CMD+click (Mac) is pressed in a row
-				winNameStr = WinName(1, 87, 0) // Top Window: Graph, Table, Layout, Notebook or Panel
+				winNameStr = WinName(1, 87, 1) // Top visible window (hidden windows of other spaces keep their index): Graph, Table, Layout, Notebook or Panel
 				if(GrepString(ATHSpacesTW[gSelectedSpace], "^\*"))
 					buffer = ATHSpacesTW[gSelectedSpace] 
 					ATHSpacesTW[gSelectedSpace] = buffer[1, inf]
@@ -350,8 +354,12 @@ static Function ListBoxFunction(STRUCT WMListboxAction &LB_Struct)
 				hookresult = 1
 				break
 			endif
-			winNameStr = WinName(1, 87, 0) // Top Window: Graph, Table, Layout, Notebook or Panel
+			winNameStr = WinName(1, 87, 1) // Top visible window (hidden windows of other spaces keep their index): Graph, Table, Layout, Notebook or Panel
 			gSelectedSpace = LB_Struct.row
+			if(!strlen(winNameStr)) // no visible window to assign
+				hookresult = 1
+				break
+			endif
 			SetWindow $winNameStr userdata(ATH_SpacesTag) = SanitiseATHSpaceName(ATHSpacesTW[gSelectedSpace]) // Assign tag to window
 			// Do we have a linked panel?
 			// List of known linked profile extensions (SumBeamsProfile, LineProfile, PlaneProfileZ)	

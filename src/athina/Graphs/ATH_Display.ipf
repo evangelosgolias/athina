@@ -60,6 +60,7 @@ static Function/S NewImg(WAVE wRef, [string grfname])
 		DoWindow/T $grfname, graphTitle
 	else
 		NewImage/G=1/K=1/N=$grfName wRef
+		grfname = S_name // NewImage picks another name if grfName is in use
 	endif
 
 	if(WaveDims(wRef)==3)
@@ -161,11 +162,11 @@ static Function DisplayHookFunction(STRUCT WMWinHookStruct &s)
 			endif
 			break
 		case 8: //ModifyImage/W=$grfName '' plane=XX
-			variable plane = ATH_ImgOp#GetLayerIndex(s.winName, w=w)
-			if (gLayer != plane)
-				gLayer = plane
-			else // For example, zoom-in using the marquee
-				if(is3D)				
+			if(is3D && NVAR_Exists(gLayer)) // gLayer exists only for stacks with the athina slider
+				variable plane = ATH_ImgOp#GetLayerIndex(s.winName, w=w)
+				if (gLayer != plane)
+					gLayer = plane
+				else // For example, zoom-in using the marquee
 					Slider ATH_W3DSlider,size={fct,15},win=$s.winName
 					SetVariable ATH_W3DSliderVar,pos={fct+15, gOriginalHeight+5},win=$s.winName
 				endif
@@ -273,8 +274,8 @@ static Function DisplayHookFunction(STRUCT WMWinHookStruct &s)
 					if(s.eventMod & 2)
 						/// Apply range to all windows in Space!
 						ATH_Launch#SetRangeAndCTabForAllGraphsInSpace()
+						hookResult = 1 // only swallow Q when it was used
 					endif
-					hookResult = 1										
 					break										
 				case 82: // R
 					if(s.eventMod & 2) // works with SHIFT + R only!
@@ -352,6 +353,10 @@ static Function DisplayHookFunction(STRUCT WMWinHookStruct &s)
 					hookResult = 1										
 					break
 				case 113: // q
+					ControlInfo/W=$s.winName ATH_W3DSlider
+					if(!V_flag) // only stacks with the athina slider
+						break
+					endif
 					if(!strlen(GetUserData(s.winName, "ATH_W3DSlider", "ATH_StackedWaveList")))
 						string waveListToTitle = ATH_String#GetStackNamesFromNote(w)
 						ModifyControl ATH_W3DSlider win=$s.winName, userdata(ATH_StackedWaveList) = waveListToTitle

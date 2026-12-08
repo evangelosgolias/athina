@@ -82,12 +82,12 @@ static Function SIDAMRange([String grfName, String imgList, Variable zmin,
 	updateZRange(s.grfName)
 
 	if (s.zminmode >= 2 || s.zmaxmode >= 2)
-		SetWindow $s.grfName hook(SIDAMRange)=ATH_Range#pnlHookParent
+		SetWindow $s.grfName hook(ATH_RangeHook)=ATH_Range#pnlHookParent
 	endif
 
 	if (canZmodeBeDeleted(s.grfName))
 		deleteZmodeValues(s.grfName)
-		SetWindow $s.grfName hook(SIDAMRange)=$""
+		SetWindow $s.grfName hook(ATH_RangeHook)=$""
 	endif
 End
 
@@ -344,14 +344,18 @@ End
 Static Function/S pnlInit(String grfName, String imgName, Variable zmin, Variable zmax)
 	String dfTmp = SIDAMNewDF(StringFromList(0, grfName, "#"),"Range")
 	Wave w0 = SIDAMImageNameToWaveRef(grfName, imgName=imgName, displayed=1)
-	if (SIDAM_ColorTableLog(grfName, imgName))
+	int isLog = SIDAM_ColorTableLog(grfName, imgName) == 1 // -1 on error
+	if (isLog)
 		MatrixOP/FREE w = log(w0)
+		CopyScales w0, w
 	else
 		Wave w = w0
 	endif
 
-	Variable zmargin = (zmax - zmin) * 0.05
-	Duplicate SIDAMHistogram(w, startz=zmin-zmargin, endz=zmax+zmargin, \
+	// For log colours the histogram, like the cursors, is in log10 units
+	Variable z0 = isLog ? log(zmin)-log(zmax/zmin)*0.05 : zmin - (zmax - zmin) * 0.05
+	Variable z1 = isLog ? log(zmax)+log(zmax/zmin)*0.05 : zmax + (zmax - zmin) * 0.05
+	Duplicate SIDAMHistogram(w, startz=z0, endz=z1, \
 		bins=BINS, grfName=grfName) $(dfTmp+HIST)/WAVE=hw
 	Duplicate hw $(dfTmp+HISTCLR)/WAVE=rangew
 	rangew = x
@@ -425,7 +429,7 @@ Static Function pnlHookParent(STRUCT WMWinHookStruct &s)
 	//	If they are 0 or 1 for all images, this hook function is no longer necessary.
 	if(!isPanelShown && canZmodeBeDeleted(s.winName))
 		deleteZmodeValues(s.winName)
-		SetWindow $s.winName hook(SIDAMRange)=$""
+		SetWindow $s.winName hook(ATH_RangeHook)=$""
 	endif
 
 	SetWindow $s.winName userData(pauseHook)=""
@@ -605,7 +609,7 @@ Static Function pnlHookClose(String pnlName)
 		endif
 	 	if (canZmodeBeDeleted(grfName))
 			deleteZmodeValues(grfName)
-			SetWindow $grfName hook(SIDAMRange)=$""
+			SetWindow $grfName hook(ATH_RangeHook)=$""
 		endif
 	endif
 
@@ -956,8 +960,16 @@ Static Function updatePnlHistogram(String pnlName, int mode)
 	ControlInfo/W=$pnlName imageP
 	String imgName = S_Value
 	String grfName = GetUserData(pnlName, "", "grf")
-	Wave w = SIDAMImageNameToWaveRef(grfName, imgName=imgName, displayed=1)
-	int isLog = SIDAM_ColorTableLog(grfName, imgName)
+	Wave w0 = SIDAMImageNameToWaveRef(grfName, imgName=imgName, displayed=1)
+	int isLog = SIDAM_ColorTableLog(grfName, imgName) == 1 // -1 on error
+	// For log colours the histogram, like the colour scale and the cursors, is in log10 units
+	if (isLog)
+		MatrixOP/FREE w = log(w0)
+		CopyScales w0, w
+		w = numtype(w) ? NaN : w // log(0) gives -inf
+	else
+		Wave w = w0
+	endif
 
 		
 	Variable z0, z1, zmin, zmax
@@ -1081,7 +1093,9 @@ Static Function/WAVE updateZRange_getValues(String grfName, String imgName,
 	int m0, Variable v0, int m1, Variable v1)
 	//EG edit to work with Marquee
 	variable plane, flag, left, right, top, bottom, minV, maxV
-	[flag, left, right, top, bottom] = GetMarqueeToIndex(grfName=grfName)
+	// The indices must refer to the displayed (cropped when zoomed) copy that is indexed below
+	Wave twIdx = SIDAMImageNameToWaveRef(grfName, imgName=imgName, displayed=1)
+	[flag, left, right, top, bottom] = GetMarqueeToIndex(grfName=grfName, wIdx=twIdx)
 	if (m0 >= 2 || m1 >= 2)		//	sigma, cut, logsigma
 		//EG edit to work with Marquee. Wave is partitioned here if zoomed!!
 		Wave tw = SIDAMImageNameToWaveRef(grfName, imgName=imgName, displayed=1)
@@ -1198,11 +1212,11 @@ Static Function initializeZmodeValue(String grfName)
 	int i
 	for (i = 0; i < ItemsInList(imgList); i++)
 		imgName = StringFromList(i,imgList)
-		setZmodeValue(grfName, imgList, "m0", !isZAuto(grfName, imgName, 0))
-		setZmodeValue(grfName, imgList, "m1", !isZAuto(grfName, imgName, 1))
+		setZmodeValue(grfName, imgName, "m0", !isZAuto(grfName, imgName, 0))
+		setZmodeValue(grfName, imgName, "m1", !isZAuto(grfName, imgName, 1))
 		SIDAM_GetColorTableMinMax(grfName, imgName, zmin, zmax)
-		setZmodeValue(grfName, imgList, "v0", zmin)
-		setZmodeValue(grfName, imgList, "v1", zmax)
+		setZmodeValue(grfName, imgName, "v0", zmin)
+		setZmodeValue(grfName, imgName, "v1", zmax)
 	endfor
 End
 
@@ -1664,7 +1678,7 @@ static Function/WAVE SIDAMHistogram(Wave/Z w, [variable startz, variable endz,
 	// Wave/Z s.w = w
 	// Also remove the optional argument from all calls of the function in file
 	variable plane, flag, left, right, top, bottom
-	[flag, left, right, top, bottom] = GetMarqueeToIndex(grfName=grfName)
+	[flag, left, right, top, bottom] = GetMarqueeToIndex(grfName=grfName, wIdx=w) // indices of w itself
 	
 	if(flag)
 		if(WaveDims(w)==3)
@@ -1971,7 +1985,10 @@ Static Function/WAVE histogramFrom2D(STRUCT paramStructHist &s)
 	endif
 	
 	if (s.normalize)
-		hw /= numpnts(s.w)
+		WaveStats/Q/M=1 tw // count the finite pixels only: NaN cannot be binned
+		if(V_npnts > 0)
+			hw /= V_npnts
+		endif
 	endif
 	
 	return hw
@@ -2212,23 +2229,30 @@ End
 /// @brief Convert the active graph marquee to wave-index bounds.
 /// @param grfName (optional) Name of the graph window.
 /// @returns A validity flag followed by the left, right, top, and bottom wave-index bounds.
-static Function [variable flag, variable leftR, variable rightR, variable topR, variable bottomR] GetMarqueeToIndex([string grfName])
+static Function [variable flag, variable leftR, variable rightR, variable topR, variable bottomR] GetMarqueeToIndex([string grfName, WAVE/Z wIdx])
 	grfName = SelectString(ParamIsDefault(grfName) ? 0: 1, WinName(0, 1, 1), grfName)
 	string axisX, axisY
 	[axisX, axisY] = ATH_Graph#GetAxes(grfName=grfName)
 	variable errCode
 	
-	WAVE wRef = TopImageToWaveRef(grfName=grfName)
+	if(ParamIsDefault(wIdx) || !WaveExists(wIdx))
+		WAVE wRef = TopImageToWaveRef(grfName=grfName)
+	else
+		WAVE wRef = wIdx // the wave the indices are used on
+	endif
 	GetMarquee/W=$grfName $axisX, $axisY; errCode = GetRTError(1);
 	flag = V_flag
 	if(errCode)
 		print GetErrMessage(errCode)
 		return [flag, -1, -1, -1, -1]
 	endif
-	leftR = ScaleToIndex(wRef, V_left, 0)
-	rightR = ScaleToIndex(wRef, V_right, 0)
-	topR = ScaleToIndex(wRef, V_top, 1)
-	bottomR = ScaleToIndex(wRef, V_bottom, 1)
+	variable i0 = ScaleToIndex(wRef, V_left, 0), i1 = ScaleToIndex(wRef, V_right, 0)
+	variable j0 = ScaleToIndex(wRef, V_top, 1), j1 = ScaleToIndex(wRef, V_bottom, 1)
+	// Sort and clip to the wave: ScaleToIndex is not clipped and axes may be reversed
+	leftR = limit(min(i0, i1), 0, DimSize(wRef, 0) - 1)
+	rightR = limit(max(i0, i1), 0, DimSize(wRef, 0) - 1)
+	topR = limit(min(j0, j1), 0, DimSize(wRef, 1) - 1)
+	bottomR = limit(max(j0, j1), 0, DimSize(wRef, 1) - 1)
 	return [flag, leftR, rightR, topR, bottomR]
 End
 

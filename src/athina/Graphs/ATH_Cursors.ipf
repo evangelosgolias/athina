@@ -487,9 +487,9 @@ Static Function MeasureDistanceButton(STRUCT WMButtonAction &s) // Todo: change 
 					Cursor/I/A=1/F/H=1/S=1/C=(16385,49025,65535)/N=1/P I $imgNameTopGraphStr 0.25, 0.45
 					Cursor/I/A=1/F/H=1/S=1/C=(65535,43690,0)/N=1/P J $imgNameTopGraphStr 0.5, 0.5 // start at the center, FFT friendly!
 				else
-					string traceNameTopGraphStr = NameOfWave(ATH_Traces#TopTraceToWaveRef(grfName = s.win))
-					Cursor/A=1/F/H=1/S=1/C=(16385,49025,65535)/N=1/P I $imgNameTopGraphStr 0.25, 0.45
-					Cursor/A=1/F/H=1/S=1/C=(65535,43690,0)/N=1/P J $imgNameTopGraphStr 0.5, 0.5
+					string traceNameTopGraphStr = StringFromList(0, TraceNameList(s.win, ";", 1)) // a trace name, as at setup
+					Cursor/A=1/F/H=1/S=1/C=(16385,49025,65535)/N=1/P I $traceNameTopGraphStr 0.25, 0.45
+					Cursor/A=1/F/H=1/S=1/C=(65535,43690,0)/N=1/P J $traceNameTopGraphStr 0.5, 0.5
 				endif
 				Button dLogCrsB, fcolor=(65535,0,0), userData(CursorDistanceLogMode) = ""
 				Button markCrsB, disable = 0, win=$s.win
@@ -740,13 +740,11 @@ static Function MirrorCursorPositionToWaveValues(WAVE wRef)
 
 	string axisX, axisY
 	[axisX, axisY] = ATH_Graph#GetAxes(grfName=grfName)
-	string dumpStr, val1Str, val2Str
-	string axisXRangeStr = StringByKey("SETAXISCMD", AxisInfo("", axisX))
-	SplitString/E="\s*([-]?[0-9]*[.]?[0-9]+)\s*(,)\s*([-]?[0-9]*[.]?[0-9]+)\s*" axisXRangeStr, val1Str, dumpStr, val2Str
-	variable midOfImageX = 0.5 * (str2num(val1Str) + str2num(val2Str))
-	string axisYRangeStr = StringByKey("SETAXISCMD", AxisInfo("", axisY))
-	SplitString/E="\s*([-]?[0-9]*[.]?[0-9]+)\s*(,)\s*([-]?[0-9]*[.]?[0-9]+)\s*" axisYRangeStr,val1Str, dumpStr, val2Str
-	variable midOfImageY = 0.5 * (str2num(val1Str) + str2num(val2Str))
+	// The visible range: SETAXISCMD is just "SetAxis/A" on an autoscaled axis
+	GetAxis/W=$grfName/Q $axisX
+	variable midOfImageX = 0.5 * (V_min + V_max)
+	GetAxis/W=$grfName/Q $axisY
+	variable midOfImageY = 0.5 * (V_min + V_max)
 		
 	Cursor/I/C=(65535,0,0)/N=1/S=0/A=0/H=1 J $athTopImg midOfImageX,midOfImageY
 	SetWindow $grfName hook(ATH_MirrorCursorHook) = ATH_Cursors#SyncCursorsInGraphsHook
@@ -774,8 +772,14 @@ static Function SyncCursorsInGraphsHook(STRUCT WMWinHookStruct &s)
 				layerN = ATH_Graph#GetgLayer(s.winName)
 				if(layerN==-1)
 					sprintf cmdStr, textbuffer, wRef[s.pointnumber][s.ypointnumber], mirrorW[s.pointnumber][s.ypointnumber]
-				else
-					sprintf cmdStr, textbuffer, wRef[s.pointnumber][s.ypointnumber], mirrorW[s.pointnumber][s.ypointnumber][layerN]
+				else // a stack: read the displayed layer, and the mirror wave by its own dimensions
+					variable localV = wRef[s.pointnumber][s.ypointnumber][layerN], mirrorV
+					if(WaveDims(mirrorW) == 3)
+						mirrorV = mirrorW[s.pointnumber][s.ypointnumber][layerN]
+					else
+						mirrorV = mirrorW[s.pointnumber][s.ypointnumber]
+					endif
+					sprintf cmdStr, textbuffer, localV, mirrorV
 				endif
 				Execute/Q/Z cmdStr
 			endif

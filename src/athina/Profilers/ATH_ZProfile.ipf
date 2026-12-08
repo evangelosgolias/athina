@@ -47,30 +47,30 @@ static Function GraphMarqueeLaunchRectangle() // Launch directly from trace meny
 	string wnamestr = ATH_Graph#TopImageName(grfName=winNameStr)	
 	WAVE w3dref = ImageNameToWaveRef("", wnamestr) // full path of wave
 
-	if(WaveDims(w3dref) == 3) // if it is a 3d wave
-		DFREF dfr = InitialiseFolder()
-		InitialiseGraph(dfr)
-		DoWindow/F $winNameStr // You need to have your imange stack as a top window
-		SetWindow $winNameStr hook(MyZprofileHook) = ATH_ZProfile#CursorHookFunction // Set the hook
-		SetWindow $winNameStr userdata(ATH_LinkedWinImageZPP) = "ATH_ZProfPlot_" + winNameStr // Name of the plot we will make, used to send the kill signal to the plot
-		SetWindow $winNameStr userdata(ATH_ZProfileDFR) = GetDataFolder(1, dfr)
-		SetWindow $winNameStr userdata(ATH_targetGraphWin) = "ATH_BeamProfile_" + winNameStr  //  Same as gATH_WindowNameStr, see InitialiseFolder
-	else
+	if(WaveDims(w3dref) != 3) // it has to be a 3d wave
 		Abort "z-profile needs a 3d wave"
-	endif	
+	endif
+	// Read the marquee first, before anything is set up. It needs left and top axes.
 	variable errCode
 	GetMarquee/K left, top; errCode = GetRTError(1);
 	if(errCode)
-		KillWindow $winNameStr
-		ATH_Display#NewImg(w3dref)
+		Abort "The Z profiler needs an image window with left and top axes (open the stack with ATH Newimage)."
 	endif
+	variable mLeft = V_left, mRight = V_right, mTop = V_top, mBottom = V_bottom
+	DFREF dfr = InitialiseFolder()
+	InitialiseGraph(dfr)
+	DoWindow/F $winNameStr // You need to have your imange stack as a top window
+	SetWindow $winNameStr hook(MyZprofileHook) = ATH_ZProfile#CursorHookFunction // Set the hook
+	SetWindow $winNameStr userdata(ATH_LinkedWinImageZPP) = "ATH_ZProfPlot_" + winNameStr // Name of the plot we will make, used to send the kill signal to the plot
+	SetWindow $winNameStr userdata(ATH_ZProfileDFR) = GetDataFolder(1, dfr)
+	SetWindow $winNameStr userdata(ATH_targetGraphWin) = "ATH_BeamProfile_" + winNameStr  //  Same as gATH_WindowNameStr, see InitialiseFolder
 	NVAR/SDFR=dfr gATH_left, gATH_right, gATH_top, gATH_bottom, gATH_aXlen, gATH_aYlen
-	gATH_left = V_left
-	gATH_right = V_right
-	gATH_top = V_top
-	gATH_bottom = V_bottom
-	gATH_aXlen = abs(V_left-V_right)
-	gATH_aYlen = abs(V_top-V_bottom)		
+	gATH_left = mLeft
+	gATH_right = mRight
+	gATH_top = mTop
+	gATH_bottom = mBottom
+	gATH_aXlen = abs(mLeft-mRight)
+	gATH_aYlen = abs(mTop-mBottom)		
 	SetDrawLayer/W=$winNameStr ProgFront // ImageGenerateROIMask needs ProgFront layer
 	SetDrawEnv/W=$winNameStr linefgc = (65535,0,0), fillpat = 0, linethick = 1, xcoord = top, ycoord = left
 	DrawRect/W=$winNameStr gATH_left, gATH_top, gATH_right, gATH_bottom
@@ -306,7 +306,6 @@ static Function CursorHookFunction(STRUCT WMWinHookStruct &s)
 				DoWindow/C/W=$(GetUserData(s.winName, "", "ATH_targetGraphWin")) $UniqueName("BeamProfile_unlnk_",6,0) // Change name of profile graph
 			endif
 			KillDataFolder/Z dfr
-			KillWaves/Z M_ROIMask // Cleanup
 			hookresult = 1
 			break
 		case 7: // cursor moved
@@ -344,6 +343,9 @@ static Function CursorHookFunction(STRUCT WMWinHookStruct &s)
 			string plotNameStr = GetUserData(s.winName, "", "ATH_LinkedWinImageZPP")
 			if(strlen(WinList(plotNameStr,";",""))) // if profile plot exists (deleted mouseTrackV < 0 condition)
 				NVAR/Z glayer = root:Packages:ATH_DataFolder:W3DImageSlider:$(gATH_WindowNameStr):gLayer
+				if(!NVAR_Exists(glayer)) // no athina slider on this window: no layer marker
+					break
+				endif
 				variable linePos = DimOffset(profile, 0) + glayer * DimDelta(profile, 0)
 				DrawAction/W=$plotNameStr delete
 				SetDrawEnv/W=$plotNameStr xcoord= bottom, ycoord= prel,linefgc = (65535,0,0) //It should be after the draw action
@@ -644,18 +646,25 @@ static Function CheckboxNormalizeProfile(STRUCT WMCheckboxAction &cb) : CheckBox
 	SVAR/SDFR=dfr gATH_w3dPath, gATH_w3dNameStr
 	WAVE/SDFR=$gATH_w3dPath w3d = $gATH_w3dNameStr
 	WAVE/SDFR=dfr profile = wZLineProfileWave
+	// The raw sum over the current area, as in CursorHookFunction: the profile shown may already be normalised
+	variable rs, re, cs, ce
+	rs = (gATH_left  < gATH_xOff)   ? 0  :  ScaleToIndex(w3d, gATH_left, 0)
+	re = (gATH_right > gATH_xLast) ? gATH_Nx :  ScaleToIndex(w3d, gATH_right, 0)
+	cs = (gATH_bottom < gATH_yOff)  ? 0  :  ScaleToIndex(w3d, gATH_bottom, 1)
+	ce = (gATH_top > gATH_yLast)   ? gATH_Ny :  ScaleToIndex(w3d, gATH_top, 1)
+	MatrixOP/FREE rawW = sum(subrange(w3d, rs, re, cs, ce))
+	Redimension/E=1/N=(DimSize(w3d, 2)) rawW
 	if(cb.checked)
-		Duplicate/O profile, dfr:wZLineProfileWaveNorm
-		variable rs, re, cs, ce
-		rs = (gATH_left  < gATH_xOff)   ? 0  :  ScaleToIndex(w3d, gATH_left, 0)
-		re = (gATH_right > gATH_xLast) ? gATH_Nx :  ScaleToIndex(w3d, gATH_right, 0)
-		cs = (gATH_bottom < gATH_yOff)  ? 0  :  ScaleToIndex(w3d, gATH_bottom, 1)
-		ce = (gATH_top > gATH_yLast)   ? gATH_Ny :  ScaleToIndex(w3d, gATH_top, 1)
+		Duplicate/O profile, dfr:wZLineProfileWaveNorm // keeps the profile's scaling
+		WAVE profile_norm = dfr:wZLineProfileWaveNorm
+		profile_norm = rawW[p]
+		profile = rawW[p] / profile_norm[p]
 		string noteStr, noteStrFmt = "Normalisation profile from area [%f, %f, %f, %f]"
 		sprintf noteStr, noteStrFmt, gATH_left, gATH_top, gATH_right, gATH_bottom
 		Note dfr:wZLineProfileWaveNorm, noteStr
 		gATH_NormalizeSwitch = 1
 	else
+		profile = rawW[p] // back to the raw intensity
 		KillWaves/Z dfr:wZLineProfileWaveNorm
 		gATH_NormalizeSwitch = 0
 	endif

@@ -81,9 +81,19 @@ static Function MainMenu()
 		Cursor/W=$winNameStr/I/C=(65535,0,0)/S=1/P/N=1 E $imgNameTopGraphStr nrows*0.75, ncols*0.25
 		Cursor/W=$winNameStr/I/C=(65535,0,0)/S=1/P/N=1 F $imgNameTopGraphStr nrows*0.25, ncols*0.75
 	else
-		Cursor/W=$winNameStr/I/C=(65535,0,0)/S=1/N=1 E $imgNameTopGraphStr midX*1.05, midY*0.95
-		Cursor/W=$winNameStr/I/C=(65535,0,0)/S=1/N=1 F $imgNameTopGraphStr midX*0.95, midY*1.05
+		variable spanY = abs(V_max - V_min) // the last GetAxis was on the y axis
+		GetAxis/Q $axisX
+		variable spanX = abs(V_max - V_min)
+		// +-5 % of the visible span around the centre (not of the centre value, which may be 0)
+		Cursor/W=$winNameStr/I/C=(65535,0,0)/S=1/N=1 E $imgNameTopGraphStr midX + 0.05*spanX, midY - 0.05*spanY
+		Cursor/W=$winNameStr/I/C=(65535,0,0)/S=1/N=1 F $imgNameTopGraphStr midX - 0.05*spanX, midY + 0.05*spanY
 	endif
+	// Store the start positions in axis units, as the hook and the buttons expect
+	NVAR/SDFR=dfr gATH_C1x, gATH_C1y, gATH_C2x, gATH_C2y
+	gATH_C1x = hcsr(E, winNameStr)
+	gATH_C1y = vcsr(E, winNameStr)
+	gATH_C2x = hcsr(F, winNameStr)
+	gATH_C2y = vcsr(F, winNameStr)
 	InitialiseGraph(dfr)
 	SetWindow $winNameStr, hook(MyLineProfileHook) = ATH_LineProfile#CursorsHookFunction // Set the hook
 	SetWindow $winNameStr userdata(ATH_LinkedWinImageLPP) = "ATH_LineProfilePlot_" + winNameStr // Name of the plot we will make, used to communicate the
@@ -150,10 +160,10 @@ static Function/DF InitialiseFolder(string winNameStr)
 	// Default settings
 	NVAR/Z/SDFR=dfr0 gATH_profileWidth0
 	if(!NVAR_Exists(gATH_profileWidth0)) // init only once and do not overwrite
-		variable/G dfr0:gATH_C1x0 = round(1.1 * nrows/2)
-		variable/G dfr0:gATH_C1y0 = round(0.9 * ncols/2)
-		variable/G dfr0:gATH_C2x0 = round(0.9 * nrows/2)
-		variable/G dfr0:gATH_C2y0 = round(1.1 * ncols/2)
+		variable/G dfr0:gATH_C1x0 = IndexToScale(imgWaveRef, round(1.1 * nrows/2), 0) // axis units: applied without /P
+		variable/G dfr0:gATH_C1y0 = IndexToScale(imgWaveRef, round(0.9 * ncols/2), 1)
+		variable/G dfr0:gATH_C2x0 = IndexToScale(imgWaveRef, round(0.9 * nrows/2), 0)
+		variable/G dfr0:gATH_C2y0 = IndexToScale(imgWaveRef, round(1.1 * ncols/2), 1)
 		variable/G dfr0:gATH_profileWidth0 = 0
 	endif
 	return dfr
@@ -211,9 +221,9 @@ static Function CreatePlot(DFREF dfr)
 	Button RestoreCursorPositions,pos={224,8},size={111,20},valueColor=(1,12815,52428),title="Restore settings"
 	Button RestoreCursorPositions,help={"Restore default cursor positions and line width"},proc=ATH_LineProfile#RestoreDefaultSettings
 	Button ShowProfileWidth,pos={344,8},size={111,20},title="Show width",fcolor=(0,0,65535)
-	Button ShowProfileWidth,help={"Set scale based on cursor positions"},proc=ATH_LineProfile#ShowProfileWidth
+	Button ShowProfileWidth,help={"Show width of integrated area while button is pressed"},proc=ATH_LineProfile#ShowProfileWidth
 	Button ScaleLineProfile,valueColor=(1,12815,52428), pos={460,15},size={50,40},title="Set\nScale"
-	Button ScaleLineProfile,fcolor=(65535,0,0),help={"Show width of integrated area while button is pressed"},proc=ATH_LineProfile#SetLineProfileScale	
+	Button ScaleLineProfile,fcolor=(65535,0,0),help={"Set scale based on cursor positions"},proc=ATH_LineProfile#SetLineProfileScale	
 	CheckBox PlotProfiles,pos={19,40},size={98,17},title="Plot profiles ",fSize=14,value=1,side=1,proc=ATH_LineProfile#CheckboxPlotProfile
 	CheckBox MarkLines,pos={127,40},size={86,17},title="Mark lines ",fSize=14,value=1,side=1,proc=ATH_LineProfile#CheckboxMarkLines
 	CheckBox ProfileLayer3D,pos={227,40},size={86,17},title="Stack layer ",fSize=14,side=1,value=1,proc=ATH_LineProfile#ProfileLayer3D
@@ -557,7 +567,13 @@ static Function SetLineProfileScale(STRUCT WMButtonAction &B_Struct): ButtonCont
 			   		Button ScaleLineProfile, fcolor=(65535,0,0), disable = 2
 			   		return -1
 			   	endif
-			   	gATH_scalingFactor = scalebuffer / numpnts(wRef) / DimDelta(imgWaveRef,0)
+			   	// Divide by the E-F length in axis units (the profile has floor(L)+1 points, not L)
+			   	SVAR/Z/SDFR=dfr gATH_WindowNameStr
+			   	variable lenEF = sqrt((hcsr(F, gATH_WindowNameStr) - hcsr(E, gATH_WindowNameStr))^2 + (vcsr(F, gATH_WindowNameStr) - vcsr(E, gATH_WindowNameStr))^2)
+			   	if(numtype(lenEF) || lenEF <= 0)
+			   		return -1
+			   	endif
+			   	gATH_scalingFactor = scalebuffer / lenEF
 				Button ScaleLineProfile win=$B_Struct.win, fcolor=(0,65535,0)
 			else
 				gATH_scalingFactor = 0 // Leave nominal scale
@@ -778,5 +794,7 @@ End
 static Function DeleleLineProfileRectangle(string grfName)
 	SetDrawLayer/W=$grfName ProgFront
 	DrawAction/W=$grfName getgroup = lineProfileWidth
-	DrawAction/W=$grfName delete = V_startPos, V_endPos
+	if(V_flag) // only if the group exists
+		DrawAction/W=$grfName delete = V_startPos, V_endPos
+	endif
 End

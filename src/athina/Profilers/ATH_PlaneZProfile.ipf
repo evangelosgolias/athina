@@ -56,10 +56,27 @@ static Function MainMenu()
 	WAVE w3dref = ImageNameToWaveRef("", imgNameTopGraphStr) // full path of wave
 	string LinkedPlotStr = GetUserData(winNameStr, "", "ATH_LinkedWinImagePPZ")
 	if(strlen(LinkedPlotStr))
-		DoWindow/F LinkedPlotStr
+		DoWindow/F $LinkedPlotStr
 		return 0
 	endif
-	
+
+	// The tool sets the stack to pixel scaling while it is open and restores it on close:
+	// allow one plane profile per wave, or a second one would restore pixel scaling for good.
+	DFREF ppzDFR = $"root:Packages:ATH_DataFolder:ImagePlaneProfileZ"
+	if(DataFolderRefStatus(ppzDFR))
+		variable i, nDF = CountObjectsDFR(ppzDFR, 4)
+		for(i = 0; i < nDF; i++)
+			DFREF iDFR = ppzDFR:$(GetIndexedObjNameDFR(ppzDFR, 4, i))
+			SVAR/Z/SDFR=iDFR gATH_ImagePathname, gATH_WindowNameStr
+			if(SVAR_Exists(gATH_ImagePathname) && SVAR_Exists(gATH_WindowNameStr))
+				if(!cmpstr(gATH_ImagePathname, GetWavesDataFolder(w3dRef, 2)) && WinType("ATH_ImagePlaneZProf_" + gATH_WindowNameStr))
+					print "A plane profile of " + NameOfWave(w3dRef) + " is already open (" + gATH_WindowNameStr + ")."
+					return -1
+				endif
+			endif
+		endfor
+	endif
+
 	// User selected a wave, check if it's 3d
 	if(WaveDims(w3dRef) == 3) // if it is a 3d wave
 		DFREF dfr = InitialiseFolder()
@@ -107,7 +124,8 @@ static Function/DF InitialiseFolder()
 	endif
 
     DFREF rootDF = $("root:Packages:ATH_DataFolder:ImagePlaneProfileZ:")
-    string UniqueimgNameTopGraphStr = CreateDataObjectName(rootDF, imgNameTopGraphStr, 11, 0, 1)
+    // ImageNameList quotes liberal names; CreateDataObjectName needs the plain name
+    string UniqueimgNameTopGraphStr = CreateDataObjectName(rootDF, NameOfWave(imgWaveRef), 11, 0, 1)
 	DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF("root:Packages:ATH_DataFolder:ImagePlaneProfileZ:" + PossiblyQuoteName(UniqueimgNameTopGraphStr)) // Root folder here
 
 	variable nrows = DimSize(imgWaveRef, 0)
@@ -150,14 +168,12 @@ static Function/DF InitialiseFolder()
 	SetScale/P x, 0, 1, imgWaveRef
 	SetScale/P y, 0, 1, imgWaveRef
 	SetScale/P z, 0, 1, imgWaveRef		
-	// Set the default scale if there is one already
+	// Set the default scale if there is one already. The y axis (energy) always follows the z scale.
+	variable/G dfr:gATH_Ystart = z0
+	variable/G dfr:gATH_Yend = z0 + (nlayers - 1) * dz
 	if(dx!=1 && dy!=1)
-		variable/G dfr:gATH_Ystart = z0
-		variable/G dfr:gATH_Yend = z0 + (nlayers - 1) * dz
 		variable/G dfr:gATH_Xfactor = normGHCursors/NxGH // assume homogenous kx, ky
 	else
-		variable/G dfr:gATH_Ystart = 0
-		variable/G dfr:gATH_Yend = 0
 		variable/G dfr:gATH_Xfactor = 1
 	endif
 	
@@ -364,6 +380,9 @@ static Function CursorHookFunction(STRUCT WMWinHookStruct &s)
 				C1y = vcsr(G)
 				C2x = hcsr(H)
 				C2y = vcsr(H)
+				if(!OverrideNx) // sample count for this cursor distance, set before the extraction below
+					Nx = round(sqrt((C1x - C2x)^2 + (C1y - C2y)^2))
+				endif
 				DrawLine/W=$s.winName C1x, C1y, C2x, C2y
 				if(C1x == C2x && C1y == C2y) // Cursors G, H cannot overlap
 					break
@@ -388,7 +407,6 @@ static Function CursorHookFunction(STRUCT WMWinHookStruct &s)
 							ATH_WaveSumProfiles += M_ExtractedSurface
 						endif
 					endfor
-					ATH_WaveSumProfiles /= profileWidth
 				endif
 
 				if(slp == inf)
@@ -405,14 +423,13 @@ static Function CursorHookFunction(STRUCT WMWinHookStruct &s)
 							ATH_WaveSumProfiles += M_ExtractedSurface
 						endif
 					endfor
-					ATH_WaveSumProfiles /= profileWidth
 				endif
 
 				// If s is not 0 or inf do the work here
 				if(slp != 0 && slp != inf)
 					for(i = -(profileWidth/2 -0.5);i < profileWidth/2;i++)
-						[x1, y1] = ATH_Geometry#GetSinglePointWithDistanceFromLine(C1x, C1y, slp, i)
-						[x2, y2] = ATH_Geometry#GetSinglePointWithDistanceFromLine(C2x, C2y, slp, i)
+						[x1, y1] = ATH_Geometry#GetSinglePointWithDistanceFromLine(C1x, C1y, -1/slp, i) // the line's own slope: offsets go across it
+						[x2, y2] = ATH_Geometry#GetSinglePointWithDistanceFromLine(C2x, C2y, -1/slp, i) // the line's own slope: offsets go across it
 						ImageTransform/X={Nx, Ny, x1, y1, 0, x2, y2, 0, x2, y2, nLayers} extractSurface w3dRef
 						if(makeWaveSwitch)
 							Duplicate/O M_ExtractedSurface, ATH_WaveSumProfiles
@@ -461,6 +478,9 @@ static Function CursorHookFunction(STRUCT WMWinHookStruct &s)
 		case 8: // We have a Window modification event
 			if(strlen(PlaneProfileWin)) // if profile plot exists (deleted mouseTrackV < 0 condition)
 				NVAR/Z glayer = root:Packages:ATH_DataFolder:W3DImageSlider:$(s.winName):gLayer
+				if(!NVAR_Exists(glayer)) // no athina slider on this window: no layer marker
+					break
+				endif
 				//SetDrawLayer/W=$PlaneProfileWin ProgFront
 				DrawAction/W=$PlaneProfileWin delete
 				SetDrawEnv/W=$PlaneProfileWin xcoord=prel, ycoord=left,linefgc = (65535,0,0) //It should be after the draw action
@@ -543,8 +563,8 @@ static Function SaveProfileButton(STRUCT WMButtonAction &B_Struct): ButtonContro
 			string saveWaveNameStr = CreatedataObjectName(savedfr, saveWaveBaseNameStr, 1, 0, 5)
 			Duplicate dfr:M_ExtractedSurface, savedfr:$saveWaveNameStr
 			if(PlotSwitch)
-				saveImageStr = CreatedataObjectName(savedfr, targetGraphWin + "_s", 1, 0, 5)
-				ATH_Display#NewImg(savedfr:$saveWaveNameStr, grfName = saveImageStr)
+				saveImageStr = UniqueName(targetGraphWin + "_s", 6, 0) // unique among windows, not waves
+				saveImageStr = ATH_Display#NewImg(savedfr:$saveWaveNameStr, grfName = saveImageStr)
 				ModifyGraph/W=$saveImageStr width = 350, height = 470
 				SetAxis/A left
 				Execute/P/Q "ModifyGraph/W=$\""+saveImageStr+"\" width=0,height=0"
@@ -818,7 +838,6 @@ static Function SetVariableProfileWidth(STRUCT WMSetVariableAction& sv) : SetVar
 							ATH_WaveSumProfiles += M_ExtractedSurface
 						endif
 					endfor
-					ATH_WaveSumProfiles /= profileWidth
 				endif				
 				if(slp == inf)
 					for(i = -(profileWidth/2 -0.5);i < profileWidth/2;i++)
@@ -834,14 +853,13 @@ static Function SetVariableProfileWidth(STRUCT WMSetVariableAction& sv) : SetVar
 							ATH_WaveSumProfiles += M_ExtractedSurface
 						endif
 					endfor
-					ATH_WaveSumProfiles /= profileWidth
 				endif
 				
 				// If s is not 0 or inf do the work here	
 				if(slp != 0 && slp != inf)			
 					for(i = -(profileWidth/2 -0.5);i < profileWidth/2;i++)
-						[x1, y1] = ATH_Geometry#GetSinglePointWithDistanceFromLine(C1x, C1y, slp, i)
-						[x2, y2] = ATH_Geometry#GetSinglePointWithDistanceFromLine(C2x, C2y, slp, i)
+						[x1, y1] = ATH_Geometry#GetSinglePointWithDistanceFromLine(C1x, C1y, -1/slp, i) // the line's own slope: offsets go across it
+						[x2, y2] = ATH_Geometry#GetSinglePointWithDistanceFromLine(C2x, C2y, -1/slp, i) // the line's own slope: offsets go across it
 						ImageTransform/X={Nx, Ny, x1, y1, 0, x2, y2, 0, x2, y2, nLayers} extractSurface w3dRef
 						if(makeWaveSwitch)
 							Duplicate/O M_ExtractedSurface, ATH_WaveSumProfiles

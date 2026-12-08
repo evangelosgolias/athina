@@ -99,7 +99,14 @@ static Function OperationsOnGraphTracesWithMarquee(variable left, variable right
 		if(WaveDims(wRef) != 1)
 			Abort "Operates only on traces"
 		endif
-		WaveStats/Q/R=(left, right) wRef
+		// The marquee range is in x-axis units: for a trace plotted against an X wave, select by the X values
+		WAVE/Z xW = XWaveRefFromTrace("", traceNameStr)
+		if(WaveExists(xW) && numpnts(xW) == numpnts(wRef))
+			Make/FREE/D/N=(numpnts(wRef)) selFREE = (xW[p] >= min(left, right) && xW[p] <= max(left, right)) ? wRef[p] : NaN
+			WaveStats/Q selFREE
+		else
+			WaveStats/Q/R=(left, right) wRef
+		endif
 		switch(operationSelection)
 			case 0: // Pull to zero
 				wRef -= V_avg
@@ -177,7 +184,7 @@ static Function AlignTracesDB() // Experimental
 	for(i=1;i<nrwaves;i++)
 		WAVE beforeW = $StringFromList(i-1,listOfSelectedWaves)
 		WAVE afterW =  $StringFromList(i,listOfSelectedWaves)
-		shift = beforeW[DimSize(afterW, 0)-1] - afterW[0]
+		shift = beforeW[DimSize(beforeW, 0)-1] - afterW[0] // last point of the previous wave
 		afterW += shift
 	endfor
 	WAVE wlistRef = ATH_WaveOp#WaveListStrToWaveRef(listOfSelectedWaves, isFREE=1)
