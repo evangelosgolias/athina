@@ -268,7 +268,8 @@ static Function/WAVE HalfWeights(WAVE w3d, WAVE rowW, WAVE colW, variable preFir
 	return halfW
 End
 
-/// @brief Eigenvectors in columns by descending eigenvalue; W_eigenValues is sorted to match.
+/// @brief Eigenvectors in columns by descending eigenvalue, each with its largest element positive;
+/// W_eigenValues is sorted to match.
 static Function/WAVE SortedVectors(WAVE scatterW)
 	MatrixEigenV/SYM/EVEC scatterW
 	WAVE W_eigenValues, M_eigenVectors
@@ -276,6 +277,15 @@ static Function/WAVE SortedVectors(WAVE scatterW)
 	Make/FREE/N=(V_npnts) order = p
 	Sort/R W_eigenValues, W_eigenValues, order
 	Make/FREE/D/N=(DimSize(scatterW, 0),V_npnts) sorted = M_eigenVectors[p][order[q]]
+	// An eigenvector's sign is arbitrary and can flip when the scatter is summed in another order
+	// (slab size, threads): make the largest element of each vector positive, so every run agrees.
+	variable j
+	for (j = 0; j < DimSize(sorted, 1); j += 1)
+		MatrixOP/FREE vector = col(sorted, j)
+		if (-WaveMin(vector) > WaveMax(vector))
+			sorted[][j] = -sorted[p][j]
+		endif
+	endfor
 	return sorted
 End
 
