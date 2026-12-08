@@ -54,6 +54,7 @@ static Function DuplicateWaveAndDisplayOfTopImage([string grfName])
     string duplicateWinNameStr = UniqueName(grfName + "_", 6, 1, grfName)
     string waveNameStr = CreateDataObjectName(cdfr, NameOfWave(wRef) + "_", 1, 0, 5)
     Duplicate wRef, cdfr:$waveNameStr // Copy the wave to the working dir
+    WAVE wCopy = cdfr:$waveNameStr
     ControlInfo/W=$grfName ATH_W3DSlider
     if(!V_flag && WaveDims(wRef) == 3) // If there is no 3d axis, there should be a reason.
     	NewImage/G=1/K=1 cdfr:$waveNameStr
@@ -62,7 +63,7 @@ static Function DuplicateWaveAndDisplayOfTopImage([string grfName])
     endif
     DoWindow/C $duplicateWinNameStr
     string addTocopyNoteStr = "Duplicate of " + GetWavesDataFolder(wRef, 2)
-    Note wRef, addTocopyNoteStr
+    Note wCopy, addTocopyNoteStr // the copy's note, not the original's
 	return 0
 End
 
