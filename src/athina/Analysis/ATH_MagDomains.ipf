@@ -73,12 +73,13 @@ static Function FitXMLDMap(WAVE wRef, [string fitFunc,
 	///
 	/// Note: You have to set the firstAngle correctly if you want to have the spin axis for θ = 0 along the x-axis.
 	/// 
-	/// Use the FoVRot = θ value (in deg) as set in the metadata to set the -90 or 90 (LV light) light orientation in the lab reference to
-	/// -90 + θ, 90 + θ, respectively. In this setting the LH axis will be at θ or 180+θ. The resulting NameOfWave(wRef)+"_map" wave will 
-	/// have the axis x corresponsing to φ = 0 for the spin axis.
 	///
 	/// Update 08.12.2026: exact linear least squares replaces the FuncFit fit, which left about 11 % of
 	/// pixels at a wrong phase (single starting phase and the K1 > 1e-3 limit).
+	/// On the camera image, a lab angle φ lies along FoVRot − φ, because the image is mirrored and turned. 
+	/// athina's colour wheel places each value at its own direction, counter-clockwise from the right, so 
+	/// it is only correct on a lab-frame image. 
+	
 	if(!ParamIsDefault(fitFunc) && cmpstr(fitFunc, "ATH_FuncFit#XMLDSin2xIntensity"))
 		print "FitXMLDMap fits K0 + K1*sin(2*(x + K2)) by linear least squares; fitFunc is ignored."
 	endif

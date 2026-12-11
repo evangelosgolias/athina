@@ -2036,16 +2036,12 @@ static Function XMLDMapFit([string grfName])
 		return 1 // User cancelled
 	endif	
 	string msg = "Fit XM(N)L map"
-	variable firstAngle = -90, anglestep = 15, FoVRot = 0
+	variable firstAngle = -90, anglestep = 15
 	Prompt firstAngle, "First angle in stack (deg)"
 	Prompt anglestep, "Angle step (deg)"
-	Prompt FoVRot, "FoV rotation"
-	DoPrompt msg, firstAngle, anglestep, FoVRot
+	DoPrompt msg, firstAngle, anglestep
 	if(V_flag)
 		return 0
-	endif
-	if(FoVRot)
-		firstAngle += FoVRot
 	endif
 	ATH_MagDom#FitXMLDMap(wRef, firstAngle = firstAngle, anglestep = anglestep)
 	return 0
