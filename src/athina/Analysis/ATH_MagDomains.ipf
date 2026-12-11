@@ -55,8 +55,7 @@
 /// @returns Variable Returns 0 on completion. Returns 1 if the input has fewer than three layers.
 /// @note Creates output waves named `<input>_map`, `<input>_map_offset`, and `<input>_map_amplitude`.
 ///
-static Function FitXMLDMap(WAVE wRef, [string fitFunc,
-				variable firstAngle, variable angleStep, int fastFit])
+static Function FitXMLDMap(WAVE wRef, [variable firstAngle, variable angleStep])
 	
 	/// -------------------------------------------  XMLD Map  --------------------------------------------
 	///
@@ -80,9 +79,6 @@ static Function FitXMLDMap(WAVE wRef, [string fitFunc,
 	/// athina's colour wheel places each value at its own direction, counter-clockwise from the right, so 
 	/// it is only correct on a lab-frame image. 
 	
-	if(!ParamIsDefault(fitFunc) && cmpstr(fitFunc, "ATH_FuncFit#XMLDSin2xIntensity"))
-		print "FitXMLDMap fits K0 + K1*sin(2*(x + K2)) by linear least squares; fitFunc is ignored."
-	endif
 	variable firstAngleRad = ParamIsDefault(firstAngle) ? -90 * pi/180 : firstAngle * pi/180
 	variable angleStepRad = ParamIsDefault(angleStep) ? 15 * pi/180 : angleStep * pi/180
 	variable rows = DimSize(wRef, 0), cols = DimSize(wRef, 1), layers = DimSize(wRef, 2)
