@@ -2050,10 +2050,6 @@ static Function XMLDMapFit([string grfName])
 		print "The XMLD map fit needs a stack with at least three layers."
 		return 1
 	endif
-	DoAlert/T="Fit XM(N)LD map" 1, "Make sure you are trying to fit the correct image stack.\nDo you want to continue?"
-	if(V_flag==2)
-		return 1 // User cancelled
-	endif	
 	string msg = "Fit XM(N)L map"
 	variable firstAngle = -90, anglestep = 15, contrast = 1, flipY = 1
 	variable fovRot = NumberByKey("FOVRot(deg)", note(wRef), ":", "\n")
