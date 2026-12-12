@@ -14,18 +14,13 @@
 //
 // How the wheel is built
 // ----------------------
-// Directions are counted counter-clockwise from the right, in degrees. The span from the
-// first to the last value is one period: for -90...90 the period is 180 deg, so every color
-// appears twice, on opposite sides, as an axis (θ and θ + 180) should; for 0...360 it
-// appears once.
+// Directions are counted counter-clockwise from the right, in degrees, and the wheel shows at
+// each direction the color of that value. The span from the first to the last value is one
+// period: for -90...90 the period is 180 deg, so every color appears twice, on opposite
+// sides, as an axis (θ and θ + 180) should; for 0...360 it appears once.
 //
-// Frame "Image": the map's angles are directions on the image. The wheel shows at each
-// direction ψ the color of the value ψ.
-//
-// Frame "Camera": the map holds lab angles and is shown as the camera took it. That image
-// is mirrored and turned by FoVRot against the lab, so a value φ lies along the direction
-// FoVRot − φ, and the wheel shows at each direction ψ the color of the value FoVRot − ψ.
-// Use "Image" for an image that has already been rotated to the lab frame.
+// So the map must hold directions on the image. XMLD maps do: XM(N)LD map fitting brings the
+// stack to the lab frame, the frame of the light's angles, before the fit.
 //
 // Colors
 // ------
@@ -35,9 +30,9 @@
 // tables the color panel loads under root:Packages:ATH_DataFolder:ctab; for these the
 // first and last values span the whole table.
 //
-// A new legend replaces the previous one in the same drawing layer, so changing FoVRot
-// redraws the wheel turned. To move it by hand, show the drawing tools (Cmd/Ctrl-T) and
-// drag the group "AngleColorScale".
+// In a graph the legend keeps its size and its distance from the plot area's top-right corner
+// when the window is resized. A new legend replaces the previous one in the same drawing layer.
+// To move it by hand, show the drawing tools (Cmd/Ctrl-T) and drag the group "AngleColorScale".
 
 Menu "Graph"
 	"Make Angle Color Legend", /Q, ATH_AngleLegend#MakeAngleColorLegend()
@@ -70,21 +65,11 @@ static Function MakeAngleColorLegend()
 	string tableName = StrVarOrDefault(PackageVar("tableName"), ksFromImage)
 	variable first = NumVarOrDefault(PackageVar("first"), -90)
 	variable last = NumVarOrDefault(PackageVar("last"), 90)
-	variable frame = NumVarOrDefault(PackageVar("frame"), 2) // 1 = image, 2 = camera
-	variable fovRot = NumVarOrDefault(PackageVar("fovRot"), 0)
 	variable radius = NumVarOrDefault(PackageVar("radius"), 36) // 0.5 inch
 	variable x0 = NumVarOrDefault(PackageVar("x0"), NaN)
 	variable y0 = NumVarOrDefault(PackageVar("y0"), NaN)
 	variable surround = NumVarOrDefault(PackageVar("surround"), 1)
 	variable marks = NumVarOrDefault(PackageVar("marks"), 3)
-
-	// The FoVRot of the image's metadata, when it has one, is the value offered
-	variable metadataFoV = FoVRotFromImage(win, imgName)
-	string fovPrompt = "FoV rotation (deg), camera frame only"
-	if(numtype(metadataFoV) == 0)
-		fovRot = metadataFoV
-		fovPrompt += " [from metadata]"
-	endif
 
 	EnsureColorTablesLoaded()
 	string tables = ksFromImage + ";" + CTabList()
@@ -99,14 +84,12 @@ static Function MakeAngleColorLegend()
 	Prompt tableName, "Color table", popup, tables
 	Prompt first, "First value (deg)"
 	Prompt last, "Last value (deg); last - first is one turn of the wheel"
-	Prompt frame, "Frame", popup, "Image: angles are directions on the image;Camera: lab ref. frame angles, value φ lies along FoVRot − φ;"
-	Prompt fovRot, fovPrompt
 	Prompt radius, "Radius (points)"
 	Prompt x0, "x of the center (points), NaN for default"
 	Prompt y0, "y of the center (points), NaN for default"
 	Prompt surround, "Outline thickness (points), 0 for none"
 	Prompt marks, "Marks", popup, "None;Ticks;Ticks and labels;Black cross arrows;White cross arrows;"
-	DoPrompt "Angle color legend", tableName, first, last, frame, fovRot, radius, x0, y0, surround, marks
+	DoPrompt "Angle color legend", tableName, first, last, radius, x0, y0, surround, marks
 	if(V_flag)
 		return 0
 	endif
@@ -119,16 +102,11 @@ static Function MakeAngleColorLegend()
 		DoAlert 0, "The radius must be a positive number."
 		return 0
 	endif
-	if(numtype(fovRot))
-		fovRot = 0
-	endif
 
 	// Remember the choices for next time
 	string/G $PackageVar("tableName") = tableName
 	variable/G $PackageVar("first") = first
 	variable/G $PackageVar("last") = last
-	variable/G $PackageVar("frame") = frame
-	variable/G $PackageVar("fovRot") = fovRot
 	variable/G $PackageVar("radius") = radius
 	variable/G $PackageVar("x0") = x0
 	variable/G $PackageVar("y0") = y0
@@ -159,7 +137,7 @@ static Function MakeAngleColorLegend()
 		return 0
 	endif
 
-	return DrawAngleColorLegend(win, colors, rev, zmin, zmax, first, last, frame == 2, fovRot, x0, y0, radius, surround, marks - 1)
+	return DrawAngleColorLegend(win, colors, rev, zmin, zmax, first, last, x0, y0, radius, surround, marks - 1)
 End
 
 /// @function DrawAngleColorLegend
@@ -171,9 +149,6 @@ End
 /// @param zmax Value shown in the table's last color.
 /// @param first First value of the period.
 /// @param last Last value of the period; last - first is one turn of the wheel (at most 360).
-/// @param camera 0: image frame, a value lies along its own direction. Nonzero: camera frame,
-///        a value φ lies along FoVRot − φ.
-/// @param fovRot Rotation of the field of view in degrees; used in the camera frame only.
 /// @param x0 x of the center in points; NaN for the default position.
 /// @param y0 y of the center in points; NaN for the default position.
 /// @param radius Radius in points.
@@ -181,29 +156,26 @@ End
 /// @param marks 0 none, 1 ticks, 2 ticks and labels, 3 black cross arrows, 4 white cross arrows.
 /// @returns 1 if the legend was drawn, 0 otherwise.
 static Function DrawAngleColorLegend(string win, WAVE colors, variable rev, variable zmin, variable zmax,
-		variable first, variable last, variable camera, variable fovRot,
+		variable first, variable last,
 		variable x0, variable y0, variable radius, variable surround, variable marks)
 
 	variable period = last - first
 	if(numtype(period) || period <= 0 || period > 360 || DimSize(colors, 1) < 3)
 		return 0
 	endif
-	if(!camera)
-		fovRot = 0
-	endif
 
-	// Default position: the top-right corner of a graph's plot area, else the window center
+	// Default position: the top-right corner of a graph's plot area, else the window center. In a graph
+	// the center is counted from that corner, so the legend follows it when the window is resized.
 	variable margin = kMargin + (marks == 2 ? 24 : (marks == 1 ? 8 : 0))
-	if(numtype(x0) || numtype(y0))
-		if(WinType(win) == 1)
-			GetWindow $win psize // plot area in points
-			x0 = numtype(x0) ? V_right - radius - margin : x0
-			y0 = numtype(y0) ? V_top + radius + margin : y0
-		else
-			GetWindow $win wsize
-			x0 = numtype(x0) ? floor((V_right - V_left)/2) : x0
-			y0 = numtype(y0) ? round((V_bottom - V_top)/2) : y0
-		endif
+	variable isGraph = (WinType(win) == 1)
+	if(isGraph)
+		GetWindow $win psize // plot area in points
+		x0 = numtype(x0) ? -radius - margin : x0 - V_right
+		y0 = numtype(y0) ? radius + margin : y0 - V_top
+	else
+		GetWindow $win wsize
+		x0 = numtype(x0) ? floor((V_right - V_left)/2) : x0
+		y0 = numtype(y0) ? round((V_bottom - V_top)/2) : y0
 	endif
 
 	// A new legend replaces the previous one of this drawing layer
@@ -214,6 +186,10 @@ static Function DrawAngleColorLegend(string win, WAVE colors, variable rev, vari
 
 	SetDrawEnv/W=$win push
 	SetDrawEnv/W=$win gstart, gname=AngleColorScale
+	if(isGraph)
+		SetDrawEnv/W=$win xcoord=prel, ycoord=prel, save
+		SetDrawEnv/W=$win origin=1,0 // the plot area's top-right corner; it stays the origin of the points below
+	endif
 	SetDrawEnv/W=$win xcoord=abs, ycoord=abs, linethick=0, save // absolute coords, no line for wedges
 
 	// Wedges. The drawing's y axis points down, so a direction ψ (counter-clockwise from the
@@ -226,7 +202,7 @@ static Function DrawAngleColorLegend(string win, WAVE colors, variable rev, vari
 		a = i*step * pi/180
 		m = (i + 0.5)*step * pi/180
 		b = ((i + 1)*step + overlap) * pi/180
-		value = DirectionValue((i + 0.5)*step, first, last, camera, fovRot)
+		value = DirectionValue((i + 0.5)*step, first, last)
 		idx = ValueColorIndex(value, zmin, zmax, rev, nColors)
 		red = colors[idx][0]; green = colors[idx][1]; blue = colors[idx][2]
 		SetDrawEnv/W=$win fillfgc=(red, green, blue), fillpat=1, save
@@ -242,7 +218,7 @@ static Function DrawAngleColorLegend(string win, WAVE colors, variable rev, vari
 		DrawOval/W=$win x0 - radius, y0 - radius, x0 + radius, y0 + radius
 	endif
 
-	variable direction, k, turn, nTurns
+	variable k, turn, nTurns
 	if(marks == 1 || marks == 2)
 		// The first value and the quarters of the turn. A value of a period of 180 or less
 		// has two directions, opposite.
@@ -252,9 +228,8 @@ static Function DrawAngleColorLegend(string win, WAVE colors, variable rev, vari
 		SetDrawEnv/W=$win textrgb=(0,0,0), fsize=9, fstyle=0, textxjust=1, textyjust=1, textrot=0, save
 		for(k = 0; k < 4; k += 1)
 			value = first + k*period/4
-			direction = ValueDirection(value, camera, fovRot)
 			for(turn = 0; turn < nTurns; turn += 1)
-				a = (direction + 180*turn) * pi/180
+				a = (value + 180*turn) * pi/180
 				DrawLine/W=$win x0 + (radius + 2)*cos(a), y0 - (radius + 2)*sin(a), x0 + (radius + 8)*cos(a), y0 - (radius + 8)*sin(a)
 			endfor
 			if(marks == 2)
@@ -263,7 +238,7 @@ static Function DrawAngleColorLegend(string win, WAVE colors, variable rev, vari
 				else
 					sprintf tickStr, "%g°", value
 				endif
-				a = direction * pi/180
+				a = value * pi/180
 				DrawText/W=$win x0 + (radius + 19)*cos(a), y0 - (radius + 19)*sin(a), tickStr
 			endif
 		endfor
@@ -277,7 +252,7 @@ static Function DrawAngleColorLegend(string win, WAVE colors, variable rev, vari
 		endif
 		SetDrawEnv/W=$win linethick=1, arrow=3, arrowlen=8, fillpat=0, save // arrows at both ends
 		for(k = 0; k < 2; k += 1)
-			a = ValueDirection(90*k, camera, fovRot) * pi/180
+			a = 90*k * pi/180
 			DrawLine/W=$win x0 - arrowRadius*cos(a), y0 + arrowRadius*sin(a), x0 + arrowRadius*cos(a), y0 - arrowRadius*sin(a)
 		endfor
 	endif
@@ -292,25 +267,10 @@ End
 /// @param direction Direction in degrees, counter-clockwise from the right.
 /// @param first First value of the period.
 /// @param last Last value of the period.
-/// @param camera 0: the direction itself. Nonzero: FoVRot − direction.
-/// @param fovRot Rotation of the field of view in degrees.
 /// @returns The value, folded into first...last.
-static Function DirectionValue(variable direction, variable first, variable last, variable camera, variable fovRot)
-	if(camera)
-		direction = fovRot - direction
-	endif
+static Function DirectionValue(variable direction, variable first, variable last)
 	variable period = last - first
 	return first + (direction - first) - period * floor((direction - first)/period)
-End
-
-/// @function ValueDirection
-/// @brief The direction of a value on the wheel: the inverse of DirectionValue.
-/// @param value Value in degrees.
-/// @param camera 0: the value itself. Nonzero: FoVRot − value.
-/// @param fovRot Rotation of the field of view in degrees.
-/// @returns Direction in degrees, counter-clockwise from the right.
-static Function ValueDirection(variable value, variable camera, variable fovRot)
-	return camera ? fovRot - value : value
 End
 
 /// @function ValueColorIndex
@@ -381,40 +341,6 @@ static Function EnsureColorTablesLoaded()
 		Execute/Q/Z "ATH_Color#loadColorTableAll()"
 	endif
 	return 0
-End
-
-/// @function FoVRotFromImage
-/// @brief The FoV rotation in the metadata of an image, or of the source named in its note.
-/// @param win Graph window.
-/// @param imgName Image name; "" for none.
-/// @returns FOVRot in degrees, NaN if the metadata has none.
-static Function FoVRotFromImage(string win, string imgName)
-	if(!strlen(imgName))
-		return NaN
-	endif
-	WAVE/Z w = ImageNameToWaveRef(win, imgName)
-	if(!WaveExists(w))
-		return NaN
-	endif
-	variable fov = FoVRotFromNote(note(w))
-	if(numtype(fov))
-		// e.g. an XMLD map: its note names the stack it was fitted from
-		string sourceStr
-		SplitString/E="Source:[ \\t]*([^\\r\\n]+)" note(w), sourceStr
-		WAVE/Z wSrc = $TrimString(sourceStr)
-		if(WaveExists(wSrc))
-			fov = FoVRotFromNote(note(wSrc))
-		endif
-	endif
-	return fov
-End
-
-static Function FoVRotFromNote(string noteStr)
-	variable fov = NumberByKey("FOVRot(deg)", noteStr, ":", "\n")
-	if(numtype(fov))
-		fov = NumberByKey("FOVRot(deg)", noteStr, ":", ";")
-	endif
-	return fov
 End
 
 /// @function PackageVar

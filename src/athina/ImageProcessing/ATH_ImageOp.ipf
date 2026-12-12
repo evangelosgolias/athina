@@ -574,7 +574,7 @@ static Function ImageRotateAndScale(WAVE wRef, variable angle, [variable backup,
 		FlipColsAllLayers(wRef) // flip the y-axis of every layer
 		noteStr += "Flipped  y-axis (rows)\n"
 	endif
-	ImageRotate/O/E=0/A=(-angle) wRef
+	ImageRotate/O/E=0/A=(-angle) wRef  // counter-clockwise rotation (minus!)
 	noteStr +="Image rotated by " + num2str(angle) + " deg\n"
 	Note/K wRef, oldNoteStr // keep the note once, whatever ImageRotate does with it
 	Note wRef, noteStr

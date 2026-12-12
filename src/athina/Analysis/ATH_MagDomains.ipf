@@ -42,24 +42,27 @@
 /// @function FitXMLDMap
 /// @brief Fit an angular XMLD model to every pixel in a 3D image stack.
 /// @details
-/// For each `(row, column)` beam in the 3D input wave, fits I(x) = K0 + K1*sin(2*(x + K2)) along
-/// the layer axis and generates three 2D output maps: phase (deg), offset and amplitude.
-/// The model is linear in K0, a = K1*cos(2*K2) and b = K1*sin(2*K2), so linear least squares
+/// For each `(row, column)` beam in the 3D input wave, fits I(x) = K0 + s*K1*cos(2*(x - K2)) along
+/// the layer axis and generates three 2D output maps: Neel axis K2 (deg), offset and amplitude.
+/// The sign s is +1 if the signal is largest with the light along the Neel axis, -1 if it is smallest. It
+/// is an input, not fitted: both signs give the same curve, with K2 90 deg apart.
+/// The model is linear in K0, a = s*K1*sin(2*K2) and b = s*K1*cos(2*K2), so linear least squares
 /// solves it exactly for every beam at once: no starting guess, no constraints, no iterations.
-/// K1 = sqrt(a^2 + b^2) >= 0 and K2 = atan2(b, a)/2 in (-pi/2, pi/2].
+/// K1 = sqrt(a^2 + b^2) >= 0 and K2 = atan2(s*a, s*b)/2 in (-pi/2, pi/2].
+/// The maps are NaN in the dead regions of a rotated stack (its empty corners).
 /// @param wRef Wave Input 3D wave whose third dimension contains images acquired at different angles.
-/// @param fitFunc (optional) Ignored, kept for compatibility: the model is K0 + K1*sin(2*(x + K2)).
 /// @param firstAngle (optional) Variable Optional angle in degrees assigned to the first layer. Defaults to -90.
 /// @param angleStep (optional) Variable Optional angular increment in degrees between successive layers. Defaults to 15.
-/// @param fastFit (optional) Ignored, kept for compatibility (the solve is exact).
+/// @param smallest (optional) Variable Nonzero: the signal is smallest with the light along the Neel axis (s = -1).
+///        0, the default: it is largest there (s = 1).
 /// @returns Variable Returns 0 on completion. Returns 1 if the input has fewer than three layers.
 /// @note Creates output waves named `<input>_map`, `<input>_map_offset`, and `<input>_map_amplitude`.
 ///
-static Function FitXMLDMap(WAVE wRef, [variable firstAngle, variable angleStep])
+static Function FitXMLDMap(WAVE wRef, [variable firstAngle, variable angleStep, variable smallest])
 	
 	/// -------------------------------------------  XMLD Map  --------------------------------------------
 	///
-	/// Calculates an XMLD-intensity map by fitting I(x) = A + B·sin(2(x + φ)) to every beam
+	/// Calculates a map of the Néel axis φ by fitting I(x) = A + B·cos(2(x − φ)) to every beam
 	/// (pixel) along the *z*-axis of a 3-D wave containing XMLD images acquired at different x-ray
 	/// inclination angles.
 	///
@@ -69,18 +72,23 @@ static Function FitXMLDMap(WAVE wRef, [variable firstAngle, variable angleStep])
 	/// | **wRef**       | WAVE     |    -   | 3-D wave whose *z* dimension lists the inclination angles in ascending order (typically −90° to +90°) |
 	/// | **firstAngle** | variable | −90 °  | Inclination (degrees) corresponding to the first plane of the stack                                   |
 	/// | **angleStep**  | variable |  15 °  | Angular increment (degrees) between successive *z* planes                                             |
+	/// | **smallest**   | variable |  0     | Nonzero: the signal is smallest with the light along the Néel axis; 0: largest                        |
 	///
 	/// Note: You have to set the firstAngle correctly if you want to have the spin axis for θ = 0 along the x-axis.
 	/// 
 	///
 	/// Update 08.12.2026: exact linear least squares replaces the FuncFit fit, which left about 11 % of
 	/// pixels at a wrong phase (single starting phase and the K1 > 1e-3 limit).
-	/// On the camera image, a lab angle φ lies along FoVRot − φ, because the image is mirrored and turned. 
-	/// athina's colour wheel places each value at its own direction, counter-clockwise from the right, so 
-	/// it is only correct on a lab-frame image. 
+	/// The stack must be in the lab frame, as the light's angles are. XM(N)LD map fitting (ATH_Launch#XMLDMapFit)
+	/// brings it there before the fit; then φ is the direction on the map, counter-clockwise from the right.
+	///
+	/// Update 12.12.2026: cosine instead of sine, so that φ is the Néel axis itself. It is a lab angle, as the
+	/// light's x: anticlockwise with the sample seen from the light. The maps of the former fit, sin(2(x + φ)),
+	/// hold a phase: there the axis is 45° − φ, or −45° − φ if the signal is smallest with the light along it.
 	
 	variable firstAngleRad = ParamIsDefault(firstAngle) ? -90 * pi/180 : firstAngle * pi/180
 	variable angleStepRad = ParamIsDefault(angleStep) ? 15 * pi/180 : angleStep * pi/180
+	variable signK1 = (ParamIsDefault(smallest) || !smallest) ? 1 : -1 // -1: smallest signal with the light along the axis
 	variable rows = DimSize(wRef, 0), cols = DimSize(wRef, 1), layers = DimSize(wRef, 2)
 	if(layers < 3) // three coefficients need at least three angles
 		return 1
@@ -103,11 +111,17 @@ static Function FitXMLDMap(WAVE wRef, [variable firstAngle, variable angleStep])
 	// A beam with NaN or INF values comes out NaN: fit its finite values only, as FuncFit does
 	Make/FREE/N=(rows*cols) dummy
 	MultiThread dummy = numtype(coefW[p][0]) ? ATH_MagDom#XMLDLinearFit_Worker(beamsW, p, designW, coefW) : 0
+	// No axis in the dead regions a rotation leaves: if the beams in the image's four corners are the same in
+	// every layer, they are empty, and so is every beam like them
+	if(SameBeam(beamsW, 0, rows - 1) && SameBeam(beamsW, 0, rows*(cols - 1)) && SameBeam(beamsW, 0, rows*cols - 1))
+		MultiThread dummy = ATH_MagDom#SameBeam(beamsW, 0, p)
+		coefW = dummy[p] ? NaN : coefW[p][q]
+	endif
 
 	Make/FREE/D/N=(rows*cols, 3) fitCoeff
 	fitCoeff[][0] = coefW[p][0]
 	fitCoeff[][1] = sqrt(coefW[p][1]^2 + coefW[p][2]^2)
-	fitCoeff[][2] = 0.5 * atan2(coefW[p][2], coefW[p][1])
+	fitCoeff[][2] = 0.5 * atan2(signK1 * coefW[p][1], signK1 * coefW[p][2])
 	fitCoeff[][2] = (fitCoeff[p][2] <= -pi/2) ? fitCoeff[p][2] + pi : fitCoeff[p][2] // keep (-pi/2, pi/2]
 
 	// Produce the output waves
@@ -116,8 +130,9 @@ static Function FitXMLDMap(WAVE wRef, [variable firstAngle, variable angleStep])
 	MatrixOP $(mapNameStr+"_amplitude") = layer(fitCoeff,1)
 	MatrixOP $mapNameStr = layer(fitCoeff,2)*57.29577951308232 // From rad to deg
 	// Add metadata. Keep "firstAngle=" and "angleStep=" comma-separated: the inspection launcher reads them.
-	string metadata = "Source: "+ GetWavesDataFolder(wRef,2) + "\nModel: K0 + K1*sin(2*(x + K2)), linear least squares. "
-	metadata += "Function parameters: firstAngle="+num2str(firstAngleRad*180/pi)+" ,angleStep="+num2str(angleStepRad*180/pi)
+	// The inspection plot reads the model too.
+	string metadata = "Source: "+ GetWavesDataFolder(wRef,2) + "\nModel: K0 " + SelectString(signK1 > 0, "-", "+") + " K1*cos(2*(x - K2)), linear least squares. "
+	metadata += "K2 is the Neel axis (lab angle). Function parameters: firstAngle="+num2str(firstAngleRad*180/pi)+" ,angleStep="+num2str(angleStepRad*180/pi)
 	Note $mapNameStr, metadata
 	Note $(mapNameStr+"_offset"), metadata
 	Note $(mapNameStr+"_amplitude"), metadata
@@ -141,6 +156,18 @@ ThreadSafe static Function XMLDLinearFit_Worker(WAVE beamsW, variable j, WAVE de
 	MatrixOP/FREE cW = inv(dzW^t x dzW) x dzW^t x yzW
 	coefW[j][] = cW[q]
 	return 0
+End
+
+/// @function SameBeam
+/// @brief 1 if the beams i and j (rows of beamsW) have the same value in every layer, 0 if not or with NaN.
+ThreadSafe static Function SameBeam(WAVE beamsW, variable i, variable j)
+	variable k, n = DimSize(beamsW, 1)
+	for(k = 0; k < n; k += 1)
+		if(!(beamsW[i][k] == beamsW[j][k])) // NaN equals nothing
+			return 0
+		endif
+	endfor
+	return 1
 End
 
 
@@ -289,7 +316,13 @@ static Function CursorCallBack(WAVE wSrc, WAVE wRef, variable p0, variable q0)
 	variable A = wA[p0][q0]
 	variable phase = wRef[p0][q0] // in degrees!
 	// N.B: Change here if you change the fitting function
-	wsin2x = x0 + A * sin(2*(x + phase*0.01745329)) // Phase to rad
+	string modelStr = note(wRef)
+	if(strsearch(modelStr, "K1*cos(2*(x - K2))", 0) >= 0) // phase is the Neel axis
+		A = (strsearch(modelStr, "K0 + K1", 0) >= 0) ? A : -A // largest or smallest signal with the light along it
+		wsin2x = x0 + A * cos(2*(x - phase*0.01745329)) // Phase to rad
+	else // map of the former fit, K0 + K1*sin(2*(x + K2))
+		wsin2x = x0 + A * sin(2*(x + phase*0.01745329)) // Phase to rad
+	endif
 	RemoveFromGraph/W=$plotNameStr/ALL
 	AppendToGraph/W=$plotNameStr dfr:cursorBeamProfile
 	ModifyGraph/W=$plotNameStr mode(cursorBeamProfile)=3,marker(cursorBeamProfile)=19,msize(cursorBeamProfile)=4
