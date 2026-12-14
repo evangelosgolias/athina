@@ -912,6 +912,7 @@ End
 /// This operation transform the image as seen in the microscope when the angular compensation is on for
 /// different FoVs. The combination of ImageRotation and ImageTransform flipRows wRef restores the image.
 /// Without FOVRot(deg) in the note, as in stacks, it asks for the angle, starting with the last answer.
+/// An image that the XM(N)LD map fit has flipped but not turned gets only the turn.
 /// @returns Igor status code: zero on completion; nonzero reports cancellation, invalid input, or failure.
 static Function ImageRotateAndScaleFromMetadata()
 	/// This operation transform the image as seen in the microscope
@@ -931,6 +932,11 @@ static Function ImageRotateAndScaleFromMetadata()
 		return -1
 	endif	
 	WAVE wRef = ImageNameToWaveRef("", imgNameTopGraphStr) // full path of wave	
+	variable missing = -ATH_AngleLegend#WheelRotation(note(wRef))
+	if(missing != 0) // flipped by the XM(N)LD map fit but not turned: only the turn is left
+		ATH_ImgOp#ImageRotateAndScale(wRef, missing, backup = 1)
+		return 0
+	endif
 	variable angle = NumberByKey("FOVRot(deg)", note(wRef), ":", "\n")
 	if(numtype(angle)) // no FOVRot(deg) in the note (e.g. stacks, non-UView images)
 		DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF("root:Packages:ATH_DataFolder")
@@ -2036,12 +2042,16 @@ static Function SmoothWave([string grfName])
 End
 
 /// @function XMLDMapFit
-/// @brief Ask for the settings, bring the stack of the top graph to the lab frame and fit its XMLD map.
+/// @brief Ask for the settings, flip the stack of the top graph as in the lab and fit its XMLD map.
 /// @details
-/// The light angles are lab angles, so the stack is flipped and turned by FoVRot before the fit. This is
-/// done on a copy, <stack>_lab; the stack itself stays as it is.
+/// The light angles are lab angles. Flipped and turned by FoVRot the stack lies as in the lab, but the fit
+/// doesn't need the turn: by default a copy, <stack>_flipped, is only flipped, without interpolation or empty
+/// corners. The map holds lab angles, which lie turned by -FoVRot on this image. The line
+/// ATH_FovRotForColorWheel=<FoVRot> in the notes of the copy and its maps says so, and the color wheel and the
+/// arrows turn instead (ATH_AngleLegend#WheelRotation).
+/// With "FoVRot turns the image" the copy, <stack>_lab, is turned too. The stack itself stays as it is.
 /// @param grfName (optional) Name of the graph window; the top graph by default.
-/// @returns Zero, or 1 if it isn't a stack or the first question was cancelled.
+/// @returns Zero, or 1 if it isn't a stack of at least three layers.
 static Function XMLDMapFit([string grfName])
 	
 	grfName = SelectString(ParamIsDefault(grfName) ? 0: 1, WinName(0, 1, 1), grfName)
@@ -2050,14 +2060,19 @@ static Function XMLDMapFit([string grfName])
 		print "The XMLD map fit needs a stack with at least three layers."
 		return 1
 	endif
-	string msg = "Fit XM(N)L map"
-	variable firstAngle = -90, anglestep = 15, contrast = 1, flipY = 1
+	string msg = "Fit XM(N)L map", noteStr = OrientationNote(wRef)
+	variable firstAngle = -90, anglestep = 15, contrast = 1, flipY = 1, turns = 1
 	variable fovRot = NumberByKey("FOVRot(deg)", note(wRef), ":", "\n")
 	if(numtype(fovRot)) // stacks have no FOVRot(deg) in the note: start with the last answer
 		fovRot = NumVarOrDefault("root:Packages:ATH_DataFolder:gATH_FoVRot", 0)
 	endif
-	variable turned = TurnedStackQ(wRef)
-	if(turned) // not again: that would turn it back
+	variable missing = -ATH_AngleLegend#WheelRotation(noteStr) // the turn an earlier fit left out
+	variable turned = (missing == 0 && GrepString(noteStr, "rotated by")) // written by every rotation in athina
+	if(missing != 0)
+		msg += " (stack flipped, not turned)"
+		fovRot = missing
+		flipY = 2
+	elseif(turned) // not again: that would turn it back
 		msg += " (stack already in the lab frame)"
 		fovRot = 0
 		flipY = 2
@@ -2066,18 +2081,28 @@ static Function XMLDMapFit([string grfName])
 	Prompt anglestep, "Angle step (deg)"
 	Prompt fovRot, "FoVRot (deg)"
 	Prompt flipY, "Flip y-axis", popup, "yes;no"
+	Prompt turns, "FoVRot turns the", popup, "color wheel and arrows;image"
 	Prompt contrast, "Signal with the light along the Neel axis", popup, "largest;smallest"
-	DoPrompt msg, firstAngle, anglestep, fovRot, flipY, contrast
+	DoPrompt msg, firstAngle, anglestep, fovRot, flipY, turns, contrast
 	if(V_flag || numtype(fovRot))
 		return 0
 	endif
 	WAVE wFit = wRef
-	if(fovRot || flipY == 1)
-		string labNameStr = CreateDataObjectName(GetDataFolderDFR(), NameOfWave(wRef) + "_lab", 1, 0, 1)
-		Duplicate wRef, $labNameStr /WAVE=wLab
-		ATH_ImgOp#ImageRotateAndScale(wLab, fovRot, flipY = (flipY == 1))
-		print "Stack in the lab frame: " + GetWavesDataFolder(wLab, 2)
-		WAVE wFit = wLab
+	missing = (turns == 1) ? fovRot : 0 // the turn this image won't get
+	if(flipY == 1 || missing != fovRot || missing != -ATH_AngleLegend#WheelRotation(note(wRef)))
+		string newNameStr = CreateDataObjectName(GetDataFolderDFR(), NameOfWave(wRef) + SelectString(missing != 0, "_lab", "_flipped"), 1, 0, 1)
+		Duplicate wRef, $newNameStr /WAVE=wNew
+		if(missing == 0)
+			ATH_ImgOp#ImageRotateAndScale(wNew, fovRot, flipY = (flipY == 1))
+		elseif(flipY == 1)
+			ATH_ImgOp#FlipColsAllLayers(wNew)
+			Note wNew, "Flipped  y-axis (rows)"
+		endif
+		if(missing != -ATH_AngleLegend#WheelRotation(note(wNew))) // for the color wheel and the arrows
+			Note wNew, ksATH_FoVRotKey + "=" + num2str(missing)
+		endif
+		print SelectString(missing != 0, "Stack in the lab frame: ", "Stack flipped, not turned by FoVRot: ") + GetWavesDataFolder(wNew, 2)
+		WAVE wFit = wNew
 	endif
 	if(!turned)
 		DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF("root:Packages:ATH_DataFolder")
@@ -2087,19 +2112,20 @@ static Function XMLDMapFit([string grfName])
 	return 0
 End
 
-/// @function TurnedStackQ
-/// @brief 1 if a stack has been rotated already, or the first of the two stacks it was calculated from.
+/// @function OrientationNote
+/// @brief The notes that say how a stack's images lie: its own, after that of the first of the two stacks it
+///        was calculated from.
 /// @param w Image stack.
-static Function TurnedStackQ(WAVE w)
+static Function/S OrientationNote(WAVE w)
 	string noteStr = note(w), sourceStr
 	SplitString/E="w1:[ \\t]*([^\\r\\n]+)" noteStr, sourceStr // XMC(L)D of two stacks
 	WAVE/Z wSrc = $TrimString(sourceStr)
 	if(WaveExists(wSrc))
 		if(DimSize(wSrc, 0) == DimSize(w, 0)) // otherwise it was rotated later: that makes an image larger
-			noteStr += note(wSrc)
+			noteStr = note(wSrc) + noteStr
 		endif
 	endif
-	return GrepString(noteStr, "rotated by") // written by every rotation in athina
+	return noteStr
 End
 
 static Function InteractiveXMLDFitInpection([string grfName])

@@ -7,6 +7,9 @@
 //Wave backup extention
 strconstant ksATHBackupWaveExtention = "_undo"
 
+// Wave notes
+strconstant ksATH_FoVRotKey = "ATH_FovRotForColorWheel" // "=<FoVRot>": flipped as in the lab, but not turned by FoVRot
+
 // Drawing
 constant kATH_ScaleBarRelFactorRed = 0.51 // relative values of x-axis above which the bar is red
 

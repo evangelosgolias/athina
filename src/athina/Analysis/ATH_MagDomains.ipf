@@ -79,8 +79,10 @@ static Function FitXMLDMap(WAVE wRef, [variable firstAngle, variable angleStep, 
 	///
 	/// Update 08.12.2026: exact linear least squares replaces the FuncFit fit, which left about 11 % of
 	/// pixels at a wrong phase (single starting phase and the K1 > 1e-3 limit).
-	/// The stack must be in the lab frame, as the light's angles are. XM(N)LD map fitting (ATH_Launch#XMLDMapFit)
-	/// brings it there before the fit; then φ is the direction on the map, counter-clockwise from the right.
+	/// φ is a lab angle, as the light's angles are. On a stack in the lab frame it is the direction on the map,
+	/// counter-clockwise from the right. XM(N)LD map fitting (ATH_Launch#XMLDMapFit) flips the stack as in the lab
+	/// and by default leaves out the turn by FoVRot: then the direction on the map is φ - FoVRot. The stack's note
+	/// says so, and the maps' notes repeat it for the color wheel and the arrows.
 	///
 	/// Update 12.12.2026: cosine instead of sine, so that φ is the Néel axis itself. It is a lab angle, as the
 	/// light's x: anticlockwise with the sample seen from the light. The maps of the former fit, sin(2(x + φ)),
@@ -131,7 +133,12 @@ static Function FitXMLDMap(WAVE wRef, [variable firstAngle, variable angleStep, 
 	MatrixOP $mapNameStr = layer(fitCoeff,2)*57.29577951308232 // From rad to deg
 	// Add metadata. Keep "firstAngle=" and "angleStep=" comma-separated: the inspection launcher reads them.
 	// The inspection plot reads the model too.
-	string metadata = "Source: "+ GetWavesDataFolder(wRef,2) + "\nModel: K0 " + SelectString(signK1 > 0, "-", "+") + " K1*cos(2*(x - K2)), linear least squares. "
+	string metadata = "Source: "+ GetWavesDataFolder(wRef,2)
+	variable rotation = ATH_AngleLegend#WheelRotation(note(wRef))
+	if(rotation != 0)
+		metadata += "\n" + ksATH_FoVRotKey + "=" + num2str(-rotation)
+	endif
+	metadata += "\nModel: K0 " + SelectString(signK1 > 0, "-", "+") + " K1*cos(2*(x - K2)), linear least squares. "
 	metadata += "K2 is the Neel axis (lab angle). Function parameters: firstAngle="+num2str(firstAngleRad*180/pi)+" ,angleStep="+num2str(angleStepRad*180/pi)
 	Note $mapNameStr, metadata
 	Note $(mapNameStr+"_offset"), metadata
