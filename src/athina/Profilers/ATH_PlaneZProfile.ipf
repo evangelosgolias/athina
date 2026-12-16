@@ -3,7 +3,7 @@
 #pragma DefaultTab	= {3,20,4}			// Set default tab width in Igor Pro 9 and late
 #pragma IgorVersion  = 9
 #pragma ModuleName = ATH_PlaneZProfile
-#pragma version = 1.2
+#pragma version = 1.3
 
 // ------------------------------------------------------- //
 // Copyright (c) 2022 Evangelos Golias.
@@ -141,9 +141,7 @@ static Function/DF InitialiseFolder()
 	variable x0 = DimOffset(imgWaveRef, 0)
 	variable y0 = DimOffset(imgWaveRef, 1)
 	variable z0 = DimOffset(imgWaveRef, 2)			
-	// Use them to alculate default scale if wave is scaled
-	variable NxGH = sqrt((p1-p2)^2+(q1-q2)^2)
-	variable normGHCursors = sqrt(((p1-p2)*dx)^2+((q1-q2)*dy)^2)
+	variable NxGH = round(sqrt((p1-p2)^2+(q1-q2)^2)) + 1 // one sample per pixel, G and H included
 	
 	string/G dfr:gATH_imgNameTopWindowStr = imgNameTopGraphStr
 	string/G dfr:gATH_WindowNameStr = winNameStr
@@ -171,11 +169,9 @@ static Function/DF InitialiseFolder()
 	// Set the default scale if there is one already. The y axis (energy) always follows the z scale.
 	variable/G dfr:gATH_Ystart = z0
 	variable/G dfr:gATH_Yend = z0 + (nlayers - 1) * dz
-	if(dx!=1 && dy!=1)
-		variable/G dfr:gATH_Xfactor = normGHCursors/NxGH // assume homogenous kx, ky
-	else
-		variable/G dfr:gATH_Xfactor = 1
-	endif
+	// x axis of the profile: 0 uses the scale of the stack, 1 uses gATH_Xfactor per pixel (see SetScaleButton)
+	variable/G dfr:gATH_userScale = 0
+	variable/G dfr:gATH_Xfactor = 1
 	
 	// Switches and indicators
 	variable/G dfr:gATH_PlotSwitch = 1
@@ -230,11 +226,7 @@ static Function CreatePanel(DFREF dfr)
 	NVAR/Z OverrideNx = dfr:gATH_OverrideNx
 	NVAR/Z OverrideNy = dfr:gATH_OverrideNy
 	string grfname = "ATH_ImagePlaneZProf_" + gATH_WindowNameStr
-	WAVE wRef = $gATH_ImagePathname
-	DFREF cdfr = GetDataFolderDFR()
-	SetDataFolder dfr
-	ImageTransform/X={Nx, Ny, C1x, C1y, 0, C2x, C2y, 0, C2x, C2y, nLayers} extractSurface wRef
-	SetDataFolder cdfr 
+	ExtractProfile(dfr) // creates and scales M_ExtractedSurface
 	ATH_Display#NewImg(dfr:M_ExtractedSurface, grfname = grfname)
 	// Not good idea to use it now as long as the "i" options interferes with the ControlBar of the profilert
 	// Fix it? ATH_Display#NewImg(dfr:M_ExtractedSurface, grfname = grfname)
@@ -243,6 +235,7 @@ static Function CreatePanel(DFREF dfr)
 	Execute/P/Q "ModifyGraph width=0,height=0"
 	ModifyGraph/Z cbRGB=(65535,65534,49151)
 
+	SetProfileXRange(dfr)
 	ControlBar/W=$grfname 100	
 	AutoPositionWindow/E/M=0/R=$gATH_WindowNameStr
 		
@@ -272,10 +265,184 @@ static Function CreatePanel(DFREF dfr)
 	return 0
 End
 
+/// @function ExtractProfile
+/// @brief Extract the plane through the cursors G and H, averaged over the profile width.
+/// @details
+/// The cursor hook, the panel and the Nx, Ny, Width and Set Scale controls all call this
+/// function, so that they give the same averaging and the same axes.
+///
+/// Width: the planes are parallel to GH, 1 px apart and centered on it. The shift goes across the
+/// line, along the unit vector normal to GH, so no special case is needed for horizontal or
+/// vertical lines. The plane on GH is always one of them:
+///   odd width, e.g. 3:  -1, 0, 1 px, equal weights
+///   even width, e.g. 4: -2, -1, 0, 1, 2 px, the two outer planes count half
+/// With planes at -1.5, -0.5, 0.5, 1.5 px for an even width, all of them miss the image when G or H
+/// is at a corner, and the end of the profile is empty.
+///
+/// NaN: extractSurface returns NaN outside the stack. The mean at each point uses only the planes
+/// that have a value there, so a band crossing the edge of the image is still averaged. A point
+/// is NaN only when it is NaN in all planes.
+///
+/// End points: extractSurface does not sample the far corners of the plane, see FarCorner. The
+/// corners are moved outwards so that the last column is at H and the last row at the last layer.
+///
+/// Scales: the stack has pixel scaling while the tool is open, so G and H are in pixels.
+/// The length of the x axis does not depend on Nx.
+/// @param dfr Data folder of the plane profile.
+/// @returns Zero if M_ExtractedSurface was updated, 1 if there is nothing to extract (e.g. G and H overlap).
+static Function ExtractProfile(DFREF dfr)
+	SVAR/SDFR=dfr gATH_ImagePathname
+	NVAR/SDFR=dfr gATH_C1x, gATH_C1y, gATH_C2x, gATH_C2y, gATH_nLayers
+	NVAR/SDFR=dfr gATH_Nx, gATH_Ny, gATH_OverrideNx, gATH_OverrideNy
+	NVAR/SDFR=dfr gATH_dx, gATH_dy, gATH_Xfactor, gATH_Ystart, gATH_Yend
+	WAVE/Z w3dRef = $gATH_ImagePathname
+	variable normGH = sqrt((gATH_C2x - gATH_C1x)^2 + (gATH_C2y - gATH_C1y)^2) // in pixels
+	if(!WaveExists(w3dRef) || !(normGH > 0)) // also true for NaN
+		return 1
+	endif
+	// These two are missing in experiments saved with an older panel open
+	string dfrStr = GetDataFolder(1, dfr)
+	variable width = NumVarOrDefault(dfrStr + "gATH_profileWidth", 1)
+	variable userScale = NumVarOrDefault(dfrStr + "gATH_userScale", 0)
+
+	if(!gATH_OverrideNx)
+		gATH_Nx = round(normGH) + 1 // one sample per pixel, G and H included
+	endif
+	if(!gATH_OverrideNy)
+		gATH_Ny = gATH_nLayers
+	endif
+
+	variable nx = gATH_Nx, ny = gATH_Ny, nz = gATH_nLayers
+	variable ux = -(gATH_C2y - gATH_C1y)/normGH, uy = (gATH_C2x - gATH_C1x)/normGH // unit vector across GH
+	variable isEven = !mod(width, 2)
+	variable nPlanes = width + isEven
+	variable i, shift, weight, x1, y1, x2, y2
+	variable gx = FarCorner(gATH_C2x - gATH_C1x, nx), gy = FarCorner(gATH_C2y - gATH_C1y, nx) // from G to the far corner
+	variable zEnd = (ny == nz) ? nz : FarCorner(nz - 1, ny) // ny == nz: exactly one row per layer, no interpolation
+
+	DFREF saveDF = GetDataFolderDFR()
+	SetDataFolder dfr // ImageTransform writes M_ExtractedSurface in the current data folder
+	for(i = 0; i < nPlanes; i++)
+		shift = i - (nPlanes - 1)/2
+		weight = (isEven && (i == 0 || i == nPlanes - 1)) ? 0.5 : 1 // the weights add up to the width
+		x1 = gATH_C1x + shift * ux
+		y1 = gATH_C1y + shift * uy
+		x2 = x1 + gx
+		y2 = y1 + gy
+		ImageTransform/X={nx, ny, x1, y1, 0, x2, y2, 0, x2, y2, zEnd} extractSurface w3dRef
+		WAVE/SDFR=dfr M_ExtractedSurface
+		if(width == 1)
+			break // nothing to average
+		endif
+		if(i == 0)
+			Duplicate/FREE M_ExtractedSurface, sumFREE, countFREE
+			sumFREE = 0
+			countFREE = 0
+		endif
+		MatrixOP/O sumFREE = sumFREE + weight * replaceNaNs(M_ExtractedSurface, 0)
+		MatrixOP/O countFREE = countFREE + weight - weight * equal(numType(M_ExtractedSurface), 2) // numType 2 is NaN
+	endfor
+	if(width > 1)
+		M_ExtractedSurface = sumFREE[p][q] / countFREE[p][q] // 0/0 = NaN: no plane has a value here
+	endif
+	SetDataFolder saveDF
+
+	// ImageTransform does not keep the scales: set both after every extraction
+	if(userScale)
+		SetScale/I x, 0, normGH * gATH_Xfactor, M_ExtractedSurface
+	else
+		SetScale/I x, 0, sqrt(((gATH_C2x - gATH_C1x)*gATH_dx)^2 + ((gATH_C2y - gATH_C1y)*gATH_dy)^2), M_ExtractedSurface
+	endif
+	SetScale/I y, gATH_Ystart, gATH_Yend, M_ExtractedSurface
+	SetProfileXRange(dfr)
+	return 0
+End
+
+/// @function SetProfileXRange
+/// @brief Show the profile from G (0) to H, whatever the number of samples.
+/// @details
+/// Autoscaling an image adds half a column at each end, so the range would change with Nx (for
+/// Nx = 2 by half of the length on each side). The outer halves of the first and last columns are
+/// cut instead. A range set by the user (zoom) is left alone, autoscale (Ctrl/Cmd-A) to get the
+/// full range back at the next update.
+/// @param dfr Data folder of the plane profile.
+/// @returns Zero after completing the operation, 1 if the profile is not displayed.
+static Function SetProfileXRange(DFREF dfr)
+	SVAR/SDFR=dfr gATH_WindowNameStr
+	WAVE/Z/SDFR=dfr M_ExtractedSurface
+	string profileWin = "ATH_ImagePlaneZProf_" + gATH_WindowNameStr
+	if(WinType(profileWin) != 1 || !WaveExists(M_ExtractedSurface)) // no window yet in the first call from CreatePanel
+		return 1
+	endif
+	variable xEnd = (DimSize(M_ExtractedSurface, 0) - 1) * DimDelta(M_ExtractedSurface, 0)
+	variable lastEnd = str2num(GetUserData(profileWin, "", "ATH_xEnd")) // the range we set last, NaN if none
+	variable isAuto = strsearch(AxisInfo(profileWin, "top"), "SetAxis/A", 0) >= 0
+	GetAxis/W=$profileWin/Q top
+	variable isOurs = abs(V_min) < 1e-4 * lastEnd && abs(V_max - lastEnd) < 1e-4 * lastEnd
+	if(!isAuto && !isOurs)
+		return 0
+	endif
+	if(xEnd > 0)
+		SetAxis/W=$profileWin top 0, xEnd
+		SetWindow $profileWin userdata(ATH_xEnd) = num2str(xEnd, "%.10g")
+	else // Nx = 1
+		SetAxis/W=$profileWin/A top
+	endif
+	return 0
+End
+
+/// @function FarCorner
+/// @brief Extent to give extractSurface so that the last of n samples falls at a given length.
+/// @details
+/// For an extent D, extractSurface samples at i*D/n, i = 0...n-1, so D itself is never reached
+/// (5 layers and Ny = 24: row 20 is already at 20*5/24 = 4.17, past the last layer 4, and is NaN).
+/// With D = length*n/(n-1) the last sample is at length.
+/// @param length Wanted position of the last sample, relative to the first.
+/// @param n Number of samples.
+/// @returns The extent D.
+static Function FarCorner(variable length, variable n)
+	// The factor 1 - 1e-6 keeps rounding from putting the last sample outside the stack (NaN)
+	return n > 1 ? length * n/(n - 1) * (1 - 1e-6) : length
+End
+
+/// @function DrawProfileBand
+/// @brief Draw the line GH and the band that shows the profile width on the source image.
+/// @details
+/// Replaces everything in the ProgFront layer and leaves UserFront as the active layer.
+/// @param dfr Data folder of the plane profile.
+/// @param winNameStr Name of the window with the source image.
+/// @returns Zero after completing the operation.
+static Function DrawProfileBand(DFREF dfr, string winNameStr)
+	NVAR/SDFR=dfr gATH_C1x, gATH_C1y, gATH_C2x, gATH_C2y
+	variable width = NumVarOrDefault(GetDataFolder(1, dfr) + "gATH_profileWidth", 1)
+	variable normGH = sqrt((gATH_C2x - gATH_C1x)^2 + (gATH_C2y - gATH_C1y)^2)
+
+	SetDrawLayer/W=$winNameStr ProgFront
+	DrawAction/W=$winNameStr delete
+	if(normGH > 0)
+		SetDrawEnv/W=$winNameStr linefgc = (65535,0,0,65535), fillpat = 0, linethick = 1, xcoord = top, ycoord = left
+		DrawLine/W=$winNameStr gATH_C1x, gATH_C1y, gATH_C2x, gATH_C2y
+		// Half of the width on each side of GH, across the line (as in ExtractProfile)
+		variable xs = -0.5 * width * (gATH_C2y - gATH_C1y)/normGH
+		variable ys =  0.5 * width * (gATH_C2x - gATH_C1x)/normGH
+		variable x1 = gATH_C1x + xs, y1 = gATH_C1y + ys
+		variable x2 = gATH_C1x - xs, y2 = gATH_C1y - ys
+		variable x3 = gATH_C2x - xs, y3 = gATH_C2y - ys
+		variable x4 = gATH_C2x + xs, y4 = gATH_C2y + ys
+		SetDrawEnv/W=$winNameStr gstart, gname=lineProfileWidth
+		SetDrawEnv/W=$winNameStr linefgc = (65535,16385,16385,32767), fillbgc= (65535,16385,16385,32767), fillpat = -1, linethick = 0, xcoord = top, ycoord = left
+		DrawPoly/W=$winNameStr x1, y1, 1, 1, {x1, y1, x2, y2, x3, y3, x4, y4}
+		SetDrawEnv/W=$winNameStr gstop
+	endif
+	SetDrawLayer/W=$winNameStr UserFront
+	return 0
+End
+
 /// @function CursorHookFunction
 /// @brief Handle cursor hook events.
 /// @details
-/// Window hook function. The line profile is drawn from G to H. Set scale.
+/// Window hook function. The line profile is drawn from G to H. The extraction, the averaging over
+/// the width and the scales are in ExtractProfile.
 /// @param s Igor action structure describing the control or window event.
 /// @returns Igor callback status; nonzero indicates that the event was handled.
 static Function CursorHookFunction(STRUCT WMWinHookStruct &s)
@@ -284,33 +451,19 @@ static Function CursorHookFunction(STRUCT WMWinHookStruct &s)
 	DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF(GetUserData(s.winName, "", "ATH_rootdfrStr"))
 	SVAR/Z ImagePathname = dfr:gATH_ImagePathname
 	WAVE/Z w3dRef = $ImagePathname
-	NVAR/Z nlayers = dfr:gATH_nLayers
 	NVAR/Z C1x = dfr:gATH_C1x
 	NVAR/Z C1y = dfr:gATH_C1y
 	NVAR/Z C2x = dfr:gATH_C2x
 	NVAR/Z C2y = dfr:gATH_C2y
-	NVAR/Z Nx = dfr:gATH_Nx
-	NVAR/Z Ny = dfr:gATH_Ny
 	NVAR/Z x0 = dfr:gATH_x0
 	NVAR/Z dx = dfr:gATH_dx
 	NVAR/Z y0 = dfr:gATH_y0
 	NVAR/Z dy = dfr:gATH_dy
-	NVAR/Z z0 = dfr:gATH_z0
-	NVAR/Z dz = dfr:gATH_dz
 	NVAR/Z nLayers =  dfr:gATH_nLayers
-	NVAR/Z profileWidth = dfr:gATH_profileWidth	
-	NVAR/Z OverrideNx = dfr:gATH_OverrideNx
-	NVAR/Z OverrideNy = dfr:gATH_OverrideNy
-	// Set scale
-	NVAR/Z Xfactor = dfr:gATH_Xfactor
 	NVAR/Z Ystart = dfr:gATH_Ystart
 	NVAR/Z Yend = dfr:gATH_Yend
-	variable normGHCursors, NxScale, x1, x2, x3, x4, y1, y2, y3, y4, xs, ys, slp, i
-	variable makeWaveSwitch = 1	
 	variable hookResult = 0
 	string PlaneProfileWin = GetUserData(s.winName, "", "ATH_LinkedWinImagePPZ")
-	DFREF saveDF = GetDataFolderDFR()
-	SetDataFolder dfr
 	switch(s.eventCode)
 		case 2: // Kill the window
 			// Restore original wave scaling
@@ -329,149 +482,30 @@ static Function CursorHookFunction(STRUCT WMWinHookStruct &s)
 			hookresult = 1
 			break
 		case 5:
-			SetDrawLayer/W=$s.winName ProgFront
-			DrawAction/W=$s.winName delete
-			SetDrawEnv/W=$s.winName linefgc = (65535,0,0,65535), fillpat = 0, linethick = 1, xcoord = top, ycoord = left
-			DrawLine/W=$s.winName C1x, C1y, C2x, C2y
-			slp = ATH_Geometry#SlopePerpendicularToLineSegment(C1x, C1y, C2x, C2y)
-			if(slp == 0)
-				x1 = C1x
-				x2 = C1x
-				x3 = C2x
-				x4 = C2x
-				y1 = C1y + 0.5 * profileWidth
-				y2 = C1y - 0.5 * profileWidth
-				y3 = C2y - 0.5 * profileWidth
-				y4 = C2y + 0.5 * profileWidth
-			elseif(slp == inf)
-				print "inf"
-				y1 = C1y
-				y2 = C1y
-				y3 = C2y
-				y4 = C2y
-				x1 = C1x + 0.5 * profileWidth
-				x2 = C1x - 0.5 * profileWidth
-				x3 = C2x - 0.5 * profileWidth
-				x4 = C2x + 0.5 * profileWidth
-			else
-				[xs, ys] = ATH_Geometry#GetVerticesPerpendicularToLine(profileWidth * 0.5, slp)
-				x1 = C1x + xs
-				x2 = C1x - xs
-				x3 = C2x - xs
-				x4 = C2x + xs
-				y1 = C1y + ys
-				y2 = C1y - ys
-				y3 = C2y - ys
-				y4 = C2y + ys
-			endif
-			SetDrawEnv/W=$s.winName gstart, gname=lineProfileWidth
-			SetDrawEnv/W=$s.winName linefgc = (65535,16385,16385,32767), fillbgc= (65535,16385,16385,32767), fillpat = -1, linethick = 0, xcoord = top, ycoord = left
-			DrawPoly/W=$s.winName x1, y1, 1, 1, {x1, y1, x2, y2, x3, y3, x4, y4}
-			SetDrawEnv/W=$s.winName gstop
-			SetDrawLayer/W=$s.winName UserFront
+			DrawProfileBand(dfr, s.winName)
 			hookResult = 1
 			break
 		case 7:
-			if(!cmpstr(s.cursorName, "G") || !cmpstr(s.cursorName, "H")) // It should work only with G, H you might have other cursors on the image
-				SetDrawLayer/W=$s.winName ProgFront
-				DrawAction/W=$s.winName delete
-				SetDrawEnv/W=$s.winName linefgc = (65535,0,0,65535), fillpat = 0, linethick = 1, xcoord = top, ycoord = left
-				C1x = hcsr(G)
-				C1y = vcsr(G)
-				C2x = hcsr(H)
-				C2y = vcsr(H)
-				if(!OverrideNx) // sample count for this cursor distance, set before the extraction below
-					Nx = round(sqrt((C1x - C2x)^2 + (C1y - C2y)^2))
-				endif
-				DrawLine/W=$s.winName C1x, C1y, C2x, C2y
-				if(C1x == C2x && C1y == C2y) // Cursors G, H cannot overlap
-					break
-				endif
+			if(cmpstr(s.cursorName, "G") && cmpstr(s.cursorName, "H")) // It should work only with G, H you might have other cursors on the image
+				break
 			endif
-			WAVE/Z M_ExtractedSurface, ATH_WaveSumProfiles
-			if(profileWidth == 1)
-				ImageTransform/X={Nx, Ny, C1x, C1y, 0, C2x, C2y, 0, C2x, C2y, nLayers} extractSurface w3dRef
-			else
-				slp = ATH_Geometry#SlopePerpendicularToLineSegment(C1x, C1y, C2x, C2y)
-				if(slp == 0)
-					for(i = -(profileWidth/2 -0.5);i < profileWidth/2;i++)
-						x1 = C1x
-						x2 = C2x
-						y1 = C1y + i // assume dx = dy = 1
-						y2 = C2y + i
-						ImageTransform/X={Nx, Ny, x1, y1, 0, x2, y2, 0, x2, y2, nLayers} extractSurface w3dRef
-						if(makeWaveSwitch)
-							Duplicate/O M_ExtractedSurface, ATH_WaveSumProfiles
-							makeWaveSwitch = 0
-						else
-							ATH_WaveSumProfiles += M_ExtractedSurface
-						endif
-					endfor
-				endif
-
-				if(slp == inf)
-					for(i = -(profileWidth/2 -0.5);i < profileWidth/2;i++)
-						x1 = C1x + i // assume dx = dy = 1
-						x2 = C2x + i
-						y1 = C1y
-						y2 = C2y
-						ImageTransform/X={Nx, Ny, x1, y1, 0, x2, y2, 0, x2, y2, nLayers} extractSurface w3dRef
-						if(makeWaveSwitch)
-							Duplicate/O M_ExtractedSurface, ATH_WaveSumProfiles
-							makeWaveSwitch = 0
-						else
-							ATH_WaveSumProfiles += M_ExtractedSurface
-						endif
-					endfor
-				endif
-
-				// If s is not 0 or inf do the work here
-				if(slp != 0 && slp != inf)
-					for(i = -(profileWidth/2 -0.5);i < profileWidth/2;i++)
-						[x1, y1] = ATH_Geometry#GetSinglePointWithDistanceFromLine(C1x, C1y, -1/slp, i) // the line's own slope: offsets go across it
-						[x2, y2] = ATH_Geometry#GetSinglePointWithDistanceFromLine(C2x, C2y, -1/slp, i) // the line's own slope: offsets go across it
-						ImageTransform/X={Nx, Ny, x1, y1, 0, x2, y2, 0, x2, y2, nLayers} extractSurface w3dRef
-						if(makeWaveSwitch)
-							Duplicate/O M_ExtractedSurface, ATH_WaveSumProfiles
-							makeWaveSwitch = 0
-						else
-							ATH_WaveSumProfiles += M_ExtractedSurface
-						endif
-						// Debug
-						// print x1,y1,x2,y2, "(",C1x, C1y, C2x, C2y,")", "√ ",sqrt((C1x-x1)^2 + (C1y-y1)^2), " | ", sqrt((C2x-x2)^2 + (C2y-y2)^2)
-						// print "Slope: ", slp, "Calc: ", (y2-y1)/(x2-x1), " x", slp * (y2-y1)/(x2-x1)
-						// print i, ":", (y2-y1)/(x2-x1)
-					endfor
-				endif
-				ATH_WaveSumProfiles /= profileWidth
-				Duplicate/O ATH_WaveSumProfiles, M_ExtractedSurface
+			if(!strlen(CsrInfo(G, s.winName)) || !strlen(CsrInfo(H, s.winName))) // a cursor was removed
+				break
 			endif
-
-			normGHCursors = round(sqrt((C1x - C2x)^2 + (C1y - C2y)^2))
-
-			if(!OverrideNx) // Do not override
-				Nx = normGHCursors
+			// Scale here is p, q
+			C1x = hcsr(G, s.winName)
+			C1y = vcsr(G, s.winName)
+			C2x = hcsr(H, s.winName)
+			C2y = vcsr(H, s.winName)
+			DrawProfileBand(dfr, s.winName) // here as well as in case 5, to show the band while a cursor moves
+			if(ExtractProfile(dfr)) // Cursors G, H cannot overlap
+				break
 			endif
-			if(!OverrideNy) // Do not override
-				Ny = nLayers
-			endif
-			if(OverrideNx)
-				SetScale/I x, 0, (normGHCursors * Xfactor), M_ExtractedSurface
-			else
-				if(!strlen(GetUserData(PlaneProfileWin, "SetScaleButton", "SetScalePlaneZProfile")))
-					variable originalScale = sqrt( ((C2x-C1x)*dx)^2 + ((C2y-C1y)*dy)^2 )
-					SetScale/I x, 0, originalScale,  M_ExtractedSurface
-				else
-					SetScale/I x, 0, (Nx * Xfactor), M_ExtractedSurface
-				endif
-			endif
-			SetScale/I y, Ystart, Yend, M_ExtractedSurface
-			SetDrawLayer/W=$s.winName UserFront
 			ValDisplay GcoordX, value=_NUM:(x0 + C1x*dx),win=$PlaneProfileWin
 			ValDisplay GcoordY, value=_NUM:(y0 + C1y*dy),win=$PlaneProfileWin
 			ValDisplay HcoordX, value=_NUM:(x0 + C2x*dx),win=$PlaneProfileWin
 			ValDisplay HcoordY, value=_NUM:(y0 + C2y*dy),win=$PlaneProfileWin
-			originalScale = sqrt( ((C2x-C1x)*dx)^2 + ((C2y-C1y)*dy)^2 )
+			variable originalScale = sqrt( ((C2x-C1x)*dx)^2 + ((C2y-C1y)*dy)^2 )
 			ValDisplay normGH, value=_NUM:originalScale,win=$PlaneProfileWin
 			//hookResult = 1
 			break
@@ -484,16 +518,14 @@ static Function CursorHookFunction(STRUCT WMWinHookStruct &s)
 				//SetDrawLayer/W=$PlaneProfileWin ProgFront
 				DrawAction/W=$PlaneProfileWin delete
 				SetDrawEnv/W=$PlaneProfileWin xcoord=prel, ycoord=left,linefgc = (65535,0,0) //It should be after the draw action
-				variable zPos = z0 + glayer * dz
-				WAVE/Z extSurfaceW = dfr:M_ExtractedSurface
-				variable yExtSurfPos = DimOffset(extSurfaceW, 1) + gLayer * DimDelta(extSurfaceW, 1)
+				// Position from the layers of the stack, not from the rows of the profile: they differ when Ny is overridden
+				variable yExtSurfPos = Ystart + glayer * (Yend - Ystart)/max(1, nLayers - 1)
 				DrawLine/W=$PlaneProfileWin 0, yExtSurfPos, 1, yExtSurfPos
 				TextBox/W=$PlaneProfileWin/F=0/A=LT/C/N=zScaleProfileTag "\\Z12z\Bsc\M\Z12 = " + num2str(yExtSurfPos)
 			//	hookresult = 1				
 			endif
 			break
 	endswitch
-	SetDataFolder saveDF
 	return hookResult       // 0 if nothing done, else 1
 End
 
@@ -567,6 +599,9 @@ static Function SaveProfileButton(STRUCT WMButtonAction &B_Struct): ButtonContro
 				saveImageStr = ATH_Display#NewImg(savedfr:$saveWaveNameStr, grfName = saveImageStr)
 				ModifyGraph/W=$saveImageStr width = 350, height = 470
 				SetAxis/A left
+				if(Nx > 1) // from G to H, as in the panel (see SetProfileXRange)
+					SetAxis/W=$saveImageStr top 0, (DimSize(M_ExtractedSurface, 0) - 1) * DimDelta(M_ExtractedSurface, 0)
+				endif
 				Execute/P/Q "ModifyGraph/W=$\""+saveImageStr+"\" width=0,height=0"
 				colorcnt += 1
 			endif
@@ -578,8 +613,15 @@ static Function SaveProfileButton(STRUCT WMButtonAction &B_Struct): ButtonContro
 				endif
 				DrawLineUserFront(WindowNameStr,C1x, C1y, C2x, C2y, red, green, blue) // Draw on UserFront and return to ProgFront
 			endif
-			sprintf recreateCmdStr, "Source: %s\nCmd:ImageTransform/X={%d, %d, %d, %d, 0, %d, %d, 0, %d, "+\
-			"%d, %d} extractSurface %s\n",  ImagePathname, Nx, Ny, C1x, C1y, C2x, C2y, C2x, C2y, nLayers, w3dNameStr
+			// Same corners as in ExtractProfile. The command needs the stack in pixel scaling.
+			variable xFar = C1x + FarCorner(C2x - C1x, Nx), yFar = C1y + FarCorner(C2y - C1y, Nx)
+			variable zFar = (Ny == nLayers) ? nLayers : FarCorner(nLayers - 1, Ny)
+			sprintf recreateCmdStr, "Source: %s\nCmd:ImageTransform/X={%d, %d, %d, %d, 0, %.10g, %.10g, 0, %.10g, "+\
+			"%.10g, %.10g} extractSurface %s\n",  ImagePathname, Nx, Ny, C1x, C1y, xFar, yFar, xFar, yFar, zFar, w3dNameStr
+			recreateCmdStr += "Cursors(px): G = " + num2str(C1x) + ", " + num2str(C1y) + "; H = " + num2str(C2x) + ", " + num2str(C2y) + "\n"
+			// The command gives the plane on GH only. The width is that of the band around GH that was
+			// averaged (see ExtractProfile).
+			recreateCmdStr += "Width(px): " + num2str(NumVarOrDefault(GetDataFolder(1, dfr) + "gATH_profileWidth", 1)) + "\n"
 			Note savedfr:$saveWaveNameStr, recreateCmdStr
 			break
 	endswitch
@@ -589,7 +631,8 @@ End
 /// @function SetScaleButton
 /// @brief Handle the set scale button action.
 /// @details
-/// Dispatches the relevant Igor control event and ignores unsupported event codes.
+/// The dialog starts with the current values, so a field left as it is keeps its scale. Equal Y
+/// values remove the Y scale (layer number). The new scales are applied at once.
 /// @param B_Struct Igor action structure describing the control or window event.
 /// @returns Igor callback status; nonzero indicates that the event was handled.
 static Function SetScaleButton(STRUCT WMButtonAction &B_Struct): ButtonControl
@@ -599,30 +642,39 @@ static Function SetScaleButton(STRUCT WMButtonAction &B_Struct): ButtonControl
 			DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF(GetUserData(B_Struct.win, "", "ATH_rootdfrStr"))
 			NVAR/Z C1x = dfr:gATH_C1x, C1y = dfr:gATH_C1y, C2x = dfr:gATH_C2x, C2y = dfr:gATH_C2y
 			NVAR/Z Xfactor = dfr:gATH_Xfactor, Ystart = dfr:gATH_Ystart, Yend = dfr:gATH_Yend
-			variable Xstart_l, Xend_l, Ystart_l, Yend_l, Xscale
+			NVAR/Z nLayers = dfr:gATH_nLayers
+			variable normGH = sqrt((C1x - C2x)^2 + (C1y - C2y)^2)
+			if(!(normGH > 0))
+				print "Cursors G and H overlap: move one of them before setting the scale."
+				return -1
+			endif
+			variable yTop = max(Ystart, Yend), yBottom = min(Ystart, Yend)
+			variable Xscale = -1, Ystart_l = yTop, Yend_l = yBottom // -1: original scale
+			if(NumVarOrDefault(GetDataFolder(1, dfr) + "gATH_userScale", 0))
+				Xscale = (Xfactor == 1) ? 0 : Xfactor * normGH
+			endif
 			Prompt Xscale, "X-scale: set cursors and enter the calibrating value \n(0: pixel scale,  > 0: user scale,  < 0 : original scale)"
 			Prompt Ystart_l, "Y top value"
 			Prompt Yend_l, "Y bottom value (Y_bottom < Y_top)"
-			DoPrompt "Set X, Y scale (Zero removes scale)", Xscale, Ystart_l, Yend_l
+			DoPrompt "Set X, Y scale (equal Y values remove the Y scale)", Xscale, Ystart_l, Yend_l
 			if(V_flag) // User cancelled
 				return -1
 			endif
-			Ystart = Ystart_l
-			Yend   = Yend_l
-			if(Ystart_l > Yend_l)
-				Ystart = Yend_l
-				Yend = Ystart_l
+			// Change Y only if a value was edited: a stack with decreasing energy keeps its direction.
+			// The tolerance covers the rounding of the numbers shown in the dialog.
+			variable tol = 1e-5 * max(abs(yTop), abs(yBottom))
+			if(abs(Ystart_l - yTop) > tol || abs(Yend_l - yBottom) > tol)
+				if(Ystart_l == Yend_l)
+					Ystart = 0
+					Yend = nLayers - 1
+				else
+					Ystart = min(Ystart_l, Yend_l)
+					Yend = max(Ystart_l, Yend_l)
+				endif
 			endif
-			if(Xscale == 0)
-				Xfactor = 1
-				Button SetScaleButton, userdata(SetScalePlaneZProfile) = "0", win=$B_Struct.win // pixel scale
-			elseif(Xscale > 0)
-				Xfactor = Xscale / sqrt((C1x - C2x)^2 + (C1y - C2y)^2)
-				Button SetScaleButton, userdata(SetScalePlaneZProfile) = "1", win=$B_Struct.win // user scale
-			else // give a negative number
-				Xfactor = 1
-				Button SetScaleButton, userdata(SetScalePlaneZProfile) = "", win=$B_Struct.win // original scale
-			endif
+			Xfactor = (Xscale > 0) ? Xscale/normGH : 1
+			variable/G dfr:gATH_userScale = (Xscale >= 0) // 0: original scale of the stack
+			ExtractProfile(dfr)
 			break
 	endswitch
 	return 0
@@ -705,70 +757,50 @@ static Function OverrideNy(STRUCT WMCheckboxAction& cb) : CheckBoxControl
 End
 
 /// @function SetVariableNx
-/// @brief Set variable nx.
+/// @brief Set the number of x samples of the profile.
 /// @details
-/// SetScale/I y, Ystart, Yend, ww.
+/// Works only when "Override Nx" is ticked, otherwise the value is put back. ExtractProfile keeps
+/// the averaging over the width and sets both axes.
 /// @param sv Igor action structure describing the control or window event.
 /// @returns Igor callback status; nonzero indicates that the event was handled.
 static Function SetVariableNx(STRUCT WMSetVariableAction& sv) : SetVariableControl
 
 	switch(sv.eventCode)
 		case 6:
-			DFREF currdfr = GetDataFolderDFR()
 			DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF(GetUserData(sv.win, "", "ATH_rootdfrStr"))
 			NVAR/Z C1x = dfr:gATH_C1x, C1y = dfr:gATH_C1y, C2x = dfr:gATH_C2x, C2y = dfr:gATH_C2y
-			NVAR/Z Nx = dfr:gATH_Nx, Ny = dfr:gATH_Ny, Ystart = dfr:gATH_Ystart, Yend = dfr:gATH_Yend
-			NVAR/Z Xfactor = dfr:gATH_Xfactor, nLayers = dfr:gATH_nLayers, OverrideNx = dfr:gATH_OverrideNx
-			SVAR/Z ImagePathname = dfr:gATH_ImagePathname
-			WAVE/Z w3dRef = $ImagePathname
-			variable normGHCursors
-			SetDataFolder dfr
+			NVAR/Z Nx = dfr:gATH_Nx, OverrideNx = dfr:gATH_OverrideNx
 			if(OverrideNx)
 				Nx = sv.dval
-				normGHCursors = round(sqrt((C1x - C2x)^2 + (C1y - C2y)^2))
-				ImageTransform/X={Nx, Ny, C1x, C1y, 0, C2x, C2y, 0, C2x, C2y, nLayers} extractSurface w3dRef
-				WAVE ww = M_ExtractedSurface
-				SetScale/I x, 0, (normGHCursors * Xfactor), ww
-				//SetScale/I y, Ystart, Yend, ww
+				ExtractProfile(dfr)
 			else
-				Nx = round(sqrt((C1x - C2x)^2 + (C1y - C2y)^2))
+				// No extraction here: this event also comes when ExtractProfile itself updates Nx
+				Nx = round(sqrt((C1x - C2x)^2 + (C1y - C2y)^2)) + 1
 			endif
-			SetDataFolder currdfr
 			break
 	endswitch
 	return 0
 End
 
 /// @function SetVariableNy
-/// @brief Set variable ny.
+/// @brief Set the number of y samples of the profile.
 /// @details
-/// SetScale/I x, 0, (normGHCursors * Xfactor), ww.
+/// Works only when "Override Ny" is ticked, otherwise the value is put back. ExtractProfile keeps
+/// the averaging over the width and sets both axes.
 /// @param sv Igor action structure describing the control or window event.
 /// @returns Igor callback status; nonzero indicates that the event was handled.
 static Function SetVariableNy(STRUCT WMSetVariableAction& sv) : SetVariableControl
 
 	switch(sv.eventCode)
 		case 6:
-			DFREF currdfr = GetDataFolderDFR()
 			DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF(GetUserData(sv.win, "", "ATH_rootdfrStr"))
-			NVAR/Z C1x = dfr:gATH_C1x, C1y = dfr:gATH_C1y, C2x = dfr:gATH_C2x, C2y = dfr:gATH_C2y
-			NVAR/Z Nx = dfr:gATH_Nx, Ny = dfr:gATH_Ny, nLayers = dfr:gATH_nLayers, OverrideNy = dfr:gATH_OverrideNy
-			NVAR/Z Ystart = dfr:gATH_Ystart, Yend = dfr:gATH_Yend, Xfactor = dfr:gATH_Xfactor
-			SVAR/Z ImagePathname = dfr:gATH_ImagePathname
-			WAVE/Z w3dRef = $ImagePathname
-			variable normGHCursors
-			SetDataFolder dfr
+			NVAR/Z Ny = dfr:gATH_Ny, nLayers = dfr:gATH_nLayers, OverrideNy = dfr:gATH_OverrideNy
 			if(OverrideNy)
 				Ny = sv.dval
-				ImageTransform/X={Nx, Ny, C1x, C1y, 0, C2x, C2y, 0, C2x, C2y, nLayers} extractSurface w3dRef
-				WAVE ww = M_ExtractedSurface
-				normGHCursors = round(sqrt((C1x - C2x)^2 + (C1y - C2y)^2))
-				SetScale/I y, Ystart, Yend, ww
-				//SetScale/I x, 0, (normGHCursors * Xfactor), ww
+				ExtractProfile(dfr)
 			else
 				Ny = nLayers
 			endif
-			SetDataFolder currdfr
 			break
 	endswitch
 	return 0
@@ -793,130 +825,23 @@ static Function DrawLineUserFront(string winNameStr, variable x0, variable y0, v
 	return 0
 End
 
+/// @function SetVariableProfileWidth
+/// @brief Set the profile width: the width of the band around GH that is averaged.
+/// @details
+/// The width is in pixels. See ExtractProfile for the averaging.
+/// @param sv Igor action structure describing the control or window event.
+/// @returns Igor callback status; nonzero indicates that the event was handled.
 static Function SetVariableProfileWidth(STRUCT WMSetVariableAction& sv) : SetVariableControl
-	
-	DFREF currdfr = GetDataFolderDFR()
-	DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF(GetUserData(sv.win, "", "ATH_rootdfrStr"))
-	NVAR/Z C1x = dfr:gATH_C1x
-	NVAR/Z C1y = dfr:gATH_C1y
-	NVAR/Z C2x = dfr:gATH_C2x
-	NVAR/Z C2y = dfr:gATH_C2y
-	NVAR/Z Nx = dfr:gATH_Nx
-	NVAR/Z Ny = dfr:gATH_Ny
-	NVAR/Z nLayers =  dfr:gATH_nLayers
-	NVAR/Z Ystart = dfr:gATH_Ystart
-	NVAR/Z Yend = dfr:gATH_Yend
-	NVAR/Z Xfactor = dfr:gATH_Xfactor
-	NVAR/Z profileWidth = dfr:gATH_profileWidth
-	SVAR/Z ImagePathname = dfr:gATH_ImagePathname
-	SVAR/Z WindowsNameStr = dfr:gATH_WindowNameStr
-	WAVE/Z w3dRef = $ImagePathname
-	variable x1, x2, x3, x4, y1, y2, y3, y4, xs, ys,slp, i
-	
-	variable makeWaveSwitch = 1
 
-	SetDataFolder dfr
-	WAVE/Z M_ExtractedSurface
 	switch(sv.eventCode)
 		case 6:
-			profileWidth = sv.dval
-			if(profileWidth == 1)
-				ImageTransform/X={Nx, Ny, C1x, C1y, 0, C2x, C2y, 0, C2x, C2y, nLayers} extractSurface w3dRef
-			else
-				slp = ATH_Geometry#SlopePerpendicularToLineSegment(C1x, C1y, C2x, C2y)
-				if(slp == 0)
-					for(i = -(profileWidth/2 -0.5);i < profileWidth/2;i++)
-						x1 = C1x
-						x2 = C2x
-						y1 = C1y + i // assume dx = dy = 1
-						y2 = C2y + i
-						ImageTransform/X={Nx, Ny, x1, y1, 0, x2, y2, 0, x2, y2, nLayers} extractSurface w3dRef
-						if(makeWaveSwitch)
-							Duplicate/O M_ExtractedSurface, ATH_WaveSumProfiles
-							makeWaveSwitch = 0
-						else
-							ATH_WaveSumProfiles += M_ExtractedSurface
-						endif
-					endfor
-				endif				
-				if(slp == inf)
-					for(i = -(profileWidth/2 -0.5);i < profileWidth/2;i++)
-						y1 = C1y
-						y2 = C2y
-						x1 = C1x + i // assume dx = dy = 1
-						x2 = C2x + i
-						ImageTransform/X={Nx, Ny, x1, y1, 0, x2, y2, 0, x2, y2, nLayers} extractSurface w3dRef
-						if(makeWaveSwitch)
-							Duplicate/O M_ExtractedSurface, ATH_WaveSumProfiles
-							makeWaveSwitch = 0
-						else
-							ATH_WaveSumProfiles += M_ExtractedSurface
-						endif
-					endfor
-				endif
-				
-				// If s is not 0 or inf do the work here	
-				if(slp != 0 && slp != inf)			
-					for(i = -(profileWidth/2 -0.5);i < profileWidth/2;i++)
-						[x1, y1] = ATH_Geometry#GetSinglePointWithDistanceFromLine(C1x, C1y, -1/slp, i) // the line's own slope: offsets go across it
-						[x2, y2] = ATH_Geometry#GetSinglePointWithDistanceFromLine(C2x, C2y, -1/slp, i) // the line's own slope: offsets go across it
-						ImageTransform/X={Nx, Ny, x1, y1, 0, x2, y2, 0, x2, y2, nLayers} extractSurface w3dRef
-						if(makeWaveSwitch)
-							Duplicate/O M_ExtractedSurface, ATH_WaveSumProfiles
-							makeWaveSwitch = 0
-						else
-							ATH_WaveSumProfiles += M_ExtractedSurface
-						endif
-					endfor
-				endif
-				ATH_WaveSumProfiles /= profileWidth
-				Duplicate/O ATH_WaveSumProfiles, M_ExtractedSurface
-				//KillWaves/Z waveSumProfiles
-			endif
-			SetDrawLayer/W=$WindowsNameStr ProgFront
-			DrawAction/W=$WindowsNameStr delete
-	   		SetDrawEnv/W=$WindowsNameStr linefgc = (65535,0,0,65535), fillpat = 0, linethick = 1, xcoord = top, ycoord = left			
-			DrawLine/W=$WindowsNameStr C1x, C1y, C2x, C2y
-			slp = ATH_Geometry#SlopePerpendicularToLineSegment(C1x, C1y, C2x, C2y)
-			if(slp == 0)
-				x1 = C1x
-				x2 = C1x
-				x3 = C2x
-				x4 = C2x
-				y1 = C1y + 0.5 * profileWidth
-				y2 = C1y - 0.5 * profileWidth
-				y3 = C2y - 0.5 * profileWidth
-				y4 = C2y + 0.5 * profileWidth 
-			elseif(slp == inf)
-			print "inf"
-				y1 = C1y
-				y2 = C1y
-				y3 = C2y
-				y4 = C2y
-				x1 = C1x + 0.5 * profileWidth
-				x2 = C1x - 0.5 * profileWidth
-				x3 = C2x - 0.5 * profileWidth
-				x4 = C2x + 0.5 * profileWidth
-			else
-				[xs, ys] = ATH_Geometry#GetVerticesPerpendicularToLine(profileWidth * 0.5, slp)
-				x1 = C1x + xs
-				x2 = C1x - xs
-				x3 = C2x - xs
-				x4 = C2x + xs
-				y1 = C1y + ys
-				y2 = C1y - ys
-				y3 = C2y - ys
-				y4 = C2y + ys
-			endif
-			SetDrawEnv/W=$WindowsNameStr gstart, gname=lineProfileWidth
-			SetDrawEnv/W=$WindowsNameStr linefgc = (65535,16385,16385,32767), fillbgc= (65535,16385,16385,32767), fillpat = -1, linethick = 0, xcoord = top, ycoord = left
-			DrawPoly/W=$WindowsNameStr x1, y1, 1, 1, {x1, y1, x2, y2, x3, y3, x4, y4}
-			SetDrawEnv/W=$WindowsNameStr gstop
-			SetDrawLayer/W=$WindowsNameStr UserFront
-			SetScale/I y, Ystart, Yend, M_ExtractedSurface
-			SetScale/I x, 0, (round(sqrt((C1x - C2x)^2 + (C1y - C2y)^2)) * Xfactor), M_ExtractedSurface
-       	break
+			DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF(GetUserData(sv.win, "", "ATH_rootdfrStr"))
+			NVAR/Z profileWidth = dfr:gATH_profileWidth
+			SVAR/Z WindowNameStr = dfr:gATH_WindowNameStr
+			profileWidth = max(1, round(sv.dval)) // whole pixels only
+			ExtractProfile(dfr)
+			DrawProfileBand(dfr, WindowNameStr)
+			break
 	endswitch
-	SetDataFolder currdfr
 	return 0
 End
