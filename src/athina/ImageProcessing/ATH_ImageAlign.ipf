@@ -188,7 +188,8 @@ static Function MultiThreadCorrelationDriftCorrection(WAVE w3D,
 	
 	if(saveDrift)
 		DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF(skATH_SaveImageStackDriftCorrections)
-		Make/D/O/N=(2, numPlanes) dfr:ath_driftCorr /WAVE = wDC
+		Make/D/O/N=(2, numPlanes) dfr:ath_driftCorr 
+		WAVE wDC = dfr:ath_driftCorr
 		string noteStr = "Apply drift corrections: " + StringFromList(method, "Correlation (Real);Correlation(Phase)")
 		noteStr += "with reference layer #"+num2str(layerN) + " of " + GetWavesDataFolder(w3D, 2)
 		if(subpixel)
@@ -198,7 +199,7 @@ static Function MultiThreadCorrelationDriftCorrection(WAVE w3D,
 		endif
 		Note/K wDC, noteStr
 	else 
-		WAVE wDC = $""
+		WAVE/Z wDC = $""
 	endif
 
 	// Get the reference layer from the partitioned wave
