@@ -134,9 +134,10 @@ static Function FitXMLDMap(WAVE wRef, [variable firstAngle, variable angleStep, 
 	// Add metadata. Keep "firstAngle=" and "angleStep=" comma-separated: the inspection launcher reads them.
 	// The inspection plot reads the model too.
 	string metadata = "Source: "+ GetWavesDataFolder(wRef,2)
-	variable rotation = ATH_AngleLegend#WheelRotation(note(wRef))
-	if(rotation != 0)
-		metadata += "\n" + ksATH_FoVRotKey + "=" + num2str(-rotation)
+	variable rotation, ccw
+	[rotation, ccw] = ATH_AngleLegend#WheelDirections(note(wRef))
+	if(rotation != 0 || !ccw) // a stack flipped back is mirrored: as a tag flipped once more
+		metadata += "\n" + ksATH_FoVRotKey + "=" + num2str(ccw ? -rotation : rotation) + SelectString(ccw, "\nFlipped y-axis (rows)", "")
 	endif
 	metadata += "\nModel: K0 " + SelectString(signK1 > 0, "-", "+") + " K1*cos(2*(x - K2)), linear least squares. "
 	metadata += "K2 is the Neel axis (lab angle). Function parameters: firstAngle="+num2str(firstAngleRad*180/pi)+" ,angleStep="+num2str(angleStepRad*180/pi)

@@ -22,8 +22,10 @@
 // Directions are counted counter-clockwise from the right: a value φ is drawn along angle offset + φ,
 // or along angle offset - φ with the Anti-clockwise box off. The defaults, 0 and on, suit the angle
 // color legend (ATH_AngleLegend) and XMLD maps in the lab frame. By default XM(N)LD map fitting doesn't
-// turn the image by FoVRot: then the map's note says so, and the angle offset starts at -FoVRot. The maps
-// of the former sine fit hold a phase instead; the panel asks to fit those again.
+// turn the image by FoVRot: then the map's note says so, and the angle offset starts at -FoVRot. A map
+// turned or flipped later says so in its note too, and the offset and the box follow
+// (ATH_AngleLegend#WheelDirections). The maps of the former sine fit hold a phase instead; the panel asks
+// to fit those again.
 //
 // The arrows are one group, "ATH_ArrowMap", on the UserFront layer: a new arrow map replaces
 // the old one, Remove Arrow Map deletes it, and the drawing tools (Cmd/Ctrl-T) can move it.
@@ -156,16 +158,21 @@ static Function UpdateArrowMap(string pnl)
 	variable angleOffset = (V_flag == 0 || numtype(V_Value)) ? 0 : V_Value
 	ControlInfo/W=$pnl ccwC
 	variable ccw = (V_flag == 0) ? 1 : V_Value
-	// A map that was not turned by FoVRot needs a rotation: the offset holds it as long as this map is shown
-	variable rotation = 0, held = str2num(GetUserData(pnl, "", "mapRotation"))
+	// A map that was not turned by FoVRot, or turned or flipped later, needs a rotation, or the other sense:
+	// the offset and the box hold them as long as this map is shown
+	variable rotation = 0, sense = 1, held = str2num(GetUserData(pnl, "", "mapRotation")), heldSense = str2num(GetUserData(pnl, "", "mapSense"))
 	held = numtype(held) ? 0 : held
+	heldSense = numtype(heldSense) ? 1 : heldSense
 	if(WaveExists(angleW))
-		rotation = ATH_AngleLegend#WheelRotation(note(angleW))
+		[rotation, sense] = ATH_AngleLegend#WheelDirections(note(angleW))
 	endif
-	if(rotation != held)
+	if(rotation != held || sense != heldSense)
 		angleOffset += rotation - held
+		ccw = (sense == heldSense) ? ccw : !ccw
 		SetVariable offsetV, win=$pnl, value=_NUM:angleOffset
+		CheckBox ccwC, win=$pnl, value=ccw
 		SetWindow $pnl, userdata(mapRotation) = num2str(rotation, "%.17g")
+		SetWindow $pnl, userdata(mapSense) = num2str(sense) // one userdata per command
 	endif
 
 	variable n = -1
@@ -176,7 +183,7 @@ static Function UpdateArrowMap(string pnl)
 		sprintf info, "%d arrows in %d blocks of %d x %d pixels", n, floor(DimSize(angleW, 0)/block) * floor(DimSize(angleW, 1)/block), block, block
 		if(GrepString(note(angleW), "FuncFit#XMLD|sin\\(2\\*\\(x \\+ K2")) // its values are not the Néel axis
 			info += "\rOld XMLD map: fit the stack again."
-		elseif(rotation != 0 && !WaveRefsEqual(angleW, imgW) && !GrepString(note(imgW), "(?i)flipped|" + ksATH_FoVRotKey))
+		elseif((rotation != 0 || !sense) && !WaveRefsEqual(angleW, imgW) && !GrepString(note(imgW), "(?i)flipped|" + ksATH_FoVRotKey))
 			info += "\rThe map is flipped: is the image, too?" // an image of the camera has the same size
 		endif
 	elseif(n == 0)
@@ -188,7 +195,7 @@ static Function UpdateArrowMap(string pnl)
 
 	string settings
 	sprintf settings, "period=%g;block=%g;threshold=%g;byUniformity=%g;scale=%g;red=%g;green=%g;blue=%g;thick=%g;", period, block, threshold, byUniformity, scale, red, green, blue, thick
-	settings += "angleOffset=" + num2str(angleOffset - rotation) + ";ccw=" + num2str(ccw) + ";" // without the map's own rotation
+	settings += "angleOffset=" + num2str(angleOffset - rotation) + ";ccw=" + num2str(ccw == sense) + ";" // as for a map in the lab
 	string/G $PackageVar("settings") = settings
 	return 0
 End

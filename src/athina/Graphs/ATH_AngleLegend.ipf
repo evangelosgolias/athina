@@ -21,8 +21,9 @@
 //
 // So the map must hold directions on the image. XMLD maps hold lab angles, as the light's angles
 // are. XM(N)LD map fitting leaves the turn of the image by FoVRot to the wheel: the map's note
-// says so, and the wheel starts turned by -FoVRot (WheelRotation). Or it turns the stack to the
-// lab frame before the fit, and the wheel starts upright.
+// says so, and the wheel starts turned by -FoVRot. Or it turns the stack to the lab frame before
+// the fit, and the wheel starts upright. A map turned or flipped later says so in its note too:
+// the wheel follows, mirrored (values clockwise) after an odd number of flips (WheelDirections).
 //
 // Colors
 // ------
@@ -62,11 +63,12 @@ static Function MakeAngleColorLegend()
 		return 0
 	endif
 	string imgName = TopImageName(win)
-	variable rotation = 0
+	variable rotation = 0, ccw = 1
 	if(strlen(imgName))
 		WAVE imgW = ImageNameToWaveRef(win, imgName)
-		rotation = WheelRotation(note(imgW))
+		[rotation, ccw] = WheelDirections(note(imgW))
 	endif
+	variable sense = ccw ? 1 : 2 // popup item
 
 	// Last choices
 	string tableName = StrVarOrDefault(PackageVar("tableName"), ksFromImage)
@@ -91,13 +93,14 @@ static Function MakeAngleColorLegend()
 	Prompt tableName, "Color table", popup, tables
 	Prompt first, "First value (deg)"
 	Prompt last, "Last value (deg); last - first is one turn of the wheel"
-	Prompt rotation, "Colorwheel rotation (deg)" + SelectString(rotation != 0, "", ", set by the fit")
+	Prompt rotation, "Colorwheel rotation (deg)" + SelectString(rotation != 0 || !ccw, "", ", set by the map's note")
+	Prompt sense, "Rotation of positive angles", popup, "anti-clockwise;clockwise"
 	Prompt radius, "Radius (points)"
 	Prompt x0, "x of the center (points), NaN for default"
 	Prompt y0, "y of the center (points), NaN for default"
 	Prompt surround, "Outline thickness (points), 0 for none"
 	Prompt marks, "Marks", popup, "None;Ticks;Ticks and labels;Black cross arrows;White cross arrows;"
-	DoPrompt "Angle color legend", tableName, first, last, rotation, radius, x0, y0, surround, marks
+	DoPrompt "Angle color legend", tableName, first, last, rotation, sense, radius, x0, y0, surround, marks
 	if(V_flag)
 		return 0
 	endif
@@ -146,7 +149,7 @@ static Function MakeAngleColorLegend()
 		return 0
 	endif
 
-	return DrawAngleColorLegend(win, colors, rev, zmin, zmax, first, last, rotation, x0, y0, radius, surround, marks - 1)
+	return DrawAngleColorLegend(win, colors, rev, zmin, zmax, first, last, rotation, sense == 1, x0, y0, radius, surround, marks - 1)
 End
 
 /// @function DrawAngleColorLegend
@@ -159,6 +162,7 @@ End
 /// @param first First value of the period.
 /// @param last Last value of the period; last - first is one turn of the wheel (at most 360).
 /// @param rotation Direction of the value 0 in degrees, counter-clockwise from the right.
+/// @param ccw Nonzero: values increase counter-clockwise. 0: clockwise, a mirrored wheel.
 /// @param x0 x of the center in points; NaN for the default position.
 /// @param y0 y of the center in points; NaN for the default position.
 /// @param radius Radius in points.
@@ -166,10 +170,10 @@ End
 /// @param marks 0 none, 1 ticks, 2 ticks and labels, 3 black cross arrows, 4 white cross arrows.
 /// @returns 1 if the legend was drawn, 0 otherwise.
 static Function DrawAngleColorLegend(string win, WAVE colors, variable rev, variable zmin, variable zmax,
-		variable first, variable last, variable rotation,
+		variable first, variable last, variable rotation, variable ccw,
 		variable x0, variable y0, variable radius, variable surround, variable marks)
 
-	variable period = last - first
+	variable period = last - first, sgn = ccw ? 1 : -1
 	if(numtype(period) || period <= 0 || period > 360 || DimSize(colors, 1) < 3)
 		return 0
 	endif
@@ -212,7 +216,7 @@ static Function DrawAngleColorLegend(string win, WAVE colors, variable rev, vari
 		a = i*step * pi/180
 		m = (i + 0.5)*step * pi/180
 		b = ((i + 1)*step + overlap) * pi/180
-		value = DirectionValue((i + 0.5)*step - rotation, first, last)
+		value = DirectionValue(sgn * ((i + 0.5)*step - rotation), first, last)
 		idx = ValueColorIndex(value, zmin, zmax, rev, nColors)
 		red = colors[idx][0]; green = colors[idx][1]; blue = colors[idx][2]
 		SetDrawEnv/W=$win fillfgc=(red, green, blue), fillpat=1, save
@@ -239,7 +243,7 @@ static Function DrawAngleColorLegend(string win, WAVE colors, variable rev, vari
 		for(k = 0; k < 4; k += 1)
 			value = first + k*period/4
 			for(turn = 0; turn < nTurns; turn += 1)
-				a = (value + rotation + 180*turn) * pi/180
+				a = (rotation + sgn*value + 180*turn) * pi/180
 				DrawLine/W=$win x0 + (radius + 2)*cos(a), y0 - (radius + 2)*sin(a), x0 + (radius + 8)*cos(a), y0 - (radius + 8)*sin(a)
 			endfor
 			if(marks == 2)
@@ -248,7 +252,7 @@ static Function DrawAngleColorLegend(string win, WAVE colors, variable rev, vari
 				else
 					sprintf tickStr, "%g°", value
 				endif
-				a = (value + rotation) * pi/180
+				a = (rotation + sgn*value) * pi/180
 				DrawText/W=$win x0 + (radius + 19)*cos(a), y0 - (radius + 19)*sin(a), tickStr
 			endif
 		endfor
@@ -262,7 +266,7 @@ static Function DrawAngleColorLegend(string win, WAVE colors, variable rev, vari
 		endif
 		SetDrawEnv/W=$win linethick=1, arrow=3, arrowlen=8, fillpat=0, save // arrows at both ends
 		for(k = 0; k < 2; k += 1)
-			a = (90*k + rotation) * pi/180
+			a = (rotation + sgn*90*k) * pi/180
 			DrawLine/W=$win x0 - arrowRadius*cos(a), y0 + arrowRadius*sin(a), x0 + arrowRadius*cos(a), y0 - arrowRadius*sin(a)
 		endfor
 	endif
@@ -272,26 +276,65 @@ static Function DrawAngleColorLegend(string win, WAVE colors, variable rev, vari
 	return 1
 End
 
-/// @function WheelRotation
-/// @brief The rotation of the color wheel, and of the arrows, that an image needs, from its note.
-/// @details An image flipped as in the lab but not turned by FoVRot shows the lab's directions turned by
-/// -FoVRot. XM(N)LD map fitting writes ATH_FovRotForColorWheel=<FoVRot> in the note of such an image. If it
-/// is rotated later ("rotated by" in its note), the directions turn along.
+// Turns and flips made after the fit
+// ----------------------------------
+// WheelDirections learns how an image was turned or flipped only from its note. Athina writes a line
+// for each of its own operations:
+//   - Image rotation panel (Overwrite or Save copy): "... rotated by <angle> deg", plus
+//     "[Flipped y-axis (ImageTransform flipCols w)]" when Flip y-axis is ticked
+//   - Rotate image from metadata, and XM(N)LD map fitting: "Flipped  y-axis (rows)", "Image rotated by <angle> deg"
+// Igor's own commands write nothing in the note: a map changed with ImageTransform flipCols,
+// ImageRotate, MatrixOP and the like keeps the wheel and the arrows of before, with no warning.
+// Record such a change by hand, after it is made:
+//   Note w, "Flipped y-axis (rows)"        // a flip of the y-axis (top and bottom swapped)
+//   Note w, "Image rotated by 30 deg"      // a turn, counter-clockwise as seen
+// No message is shown either way: the wheel's dialog presets its rotation and "clockwise" (mirrored),
+// and the arrow panel sets its offset and unticks Anti-clockwise.
+
+/// @function WheelDirections
+/// @brief How the lab's directions lie on an image, from its note: the color wheel and the arrows that suit it.
+/// @details A lab angle a lies along rotation + a on the image, or along rotation - a if not ccw.
+/// The note's starting point: ATH_FovRotForColorWheel=<FoVRot>, written by XM(N)LD map fitting on an image
+/// flipped as in the lab but not turned (rotation -FoVRot), or else the model line of a map fitted in the lab
+/// frame (rotation 0). Every later line of the note that says "Flipped" mirrors the directions, and every
+/// "rotated by θ" turns them; athina flips before it turns.
 /// @param noteStr Note of the image.
-/// @returns Degrees, counter-clockwise, in -180...180; 0 without that line in the note.
-static Function WheelRotation(string noteStr)
-	string key = ksATH_FoVRotKey + "=", later = "rotated by "
-	variable pos = strsearch(noteStr, key, Inf, 3) // the last one counts; 3: backwards, ignore case
-	if(pos < 0)
-		return 0
+/// @returns rotation in degrees (-180...180) and ccw (1 or 0); 0 and 1 for an image without such a note.
+static Function [variable rotation, variable ccw] WheelDirections(string noteStr)
+	variable pos = strsearch(noteStr, ksATH_FoVRotKey + "=", Inf, 3) // the last one counts; 3: backwards, ignore case
+	rotation = 0
+	ccw = 1
+	if(pos >= 0)
+		rotation = -str2num(noteStr[pos + strlen(ksATH_FoVRotKey) + 1, Inf])
+	else
+		pos = strsearch(noteStr, "K2 is the Neel axis", Inf, 1) // XMLD map fitted in the lab frame
+		if(pos < 0)
+			return [0, 1]
+		endif
 	endif
-	variable rotation = -str2num(noteStr[pos + strlen(key), Inf])
-	do
-		pos = strsearch(noteStr, later, pos + 1)
-		rotation += (pos < 0) ? 0 : str2num(noteStr[pos + strlen(later), Inf])
-	while(pos >= 0)
+	string later = ReplaceString("\r", noteStr[pos, Inf], "\n"), line
+	variable i, at, n = ItemsInList(later, "\n")
+	for(i = 1; i < n; i += 1) // the lines after the starting point
+		line = StringFromList(i, later, "\n")
+		if(strsearch(line, "Flipped", 0) >= 0)
+			rotation = -rotation
+			ccw = !ccw
+		endif
+		at = strsearch(line, "rotated by ", 0)
+		if(at >= 0)
+			rotation += str2num(line[at + 11, Inf])
+		endif
+	endfor
 	rotation = round(1000 * (rotation - 360*round(rotation/360))) / 1000
-	return numtype(rotation) ? 0 : rotation
+	return [numtype(rotation) ? 0 : rotation, ccw]
+End
+
+/// @function WheelRotation
+/// @brief The rotation of WheelDirections alone.
+static Function WheelRotation(string noteStr)
+	variable rotation, ccw
+	[rotation, ccw] = WheelDirections(noteStr)
+	return rotation
 End
 
 /// @function DirectionValue

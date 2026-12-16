@@ -912,7 +912,8 @@ End
 /// This operation transform the image as seen in the microscope when the angular compensation is on for
 /// different FoVs. The combination of ImageRotation and ImageTransform flipRows wRef restores the image.
 /// Without FOVRot(deg) in the note, as in stacks, it asks for the angle, starting with the last answer.
-/// An image that the XM(N)LD map fit has flipped but not turned gets only the turn.
+/// An image whose note says how it lies against the lab (ATH_AngleLegend#WheelDirections), such as one that
+/// the XM(N)LD map fit flipped but did not turn, is brought to the lab with that.
 /// @returns Igor status code: zero on completion; nonzero reports cancellation, invalid input, or failure.
 static Function ImageRotateAndScaleFromMetadata()
 	/// This operation transform the image as seen in the microscope
@@ -932,9 +933,10 @@ static Function ImageRotateAndScaleFromMetadata()
 		return -1
 	endif	
 	WAVE wRef = ImageNameToWaveRef("", imgNameTopGraphStr) // full path of wave	
-	variable missing = -ATH_AngleLegend#WheelRotation(note(wRef))
-	if(missing != 0) // flipped by the XM(N)LD map fit but not turned: only the turn is left
-		ATH_ImgOp#ImageRotateAndScale(wRef, missing, backup = 1)
+	variable rotation, ccw
+	[rotation, ccw] = ATH_AngleLegend#WheelDirections(note(wRef))
+	if(rotation != 0 || !ccw) // the note says how it lies against the lab: flip if mirrored, then turn
+		ATH_ImgOp#ImageRotateAndScale(wRef, ccw ? -rotation : rotation, flipY = !ccw, backup = 1)
 		return 0
 	endif
 	variable angle = NumberByKey("FOVRot(deg)", note(wRef), ":", "\n")
@@ -2066,12 +2068,14 @@ static Function XMLDMapFit([string grfName])
 	if(numtype(fovRot)) // stacks have no FOVRot(deg) in the note: start with the last answer
 		fovRot = NumVarOrDefault("root:Packages:ATH_DataFolder:gATH_FoVRot", 0)
 	endif
-	variable missing = -ATH_AngleLegend#WheelRotation(noteStr) // the turn an earlier fit left out
-	variable turned = (missing == 0 && GrepString(noteStr, "rotated by")) // written by every rotation in athina
-	if(missing != 0)
-		msg += " (stack flipped, not turned)"
+	variable missing, ccw // the turn an earlier fit left out; ccw 0: flipped back since
+	[missing, ccw] = ATH_AngleLegend#WheelDirections(noteStr)
+	missing = ccw ? -missing : missing // flipped once more, it is the rotation itself that is left
+	variable turned = (missing == 0 && ccw && GrepString(noteStr, "rotated by")) // written by every rotation in athina
+	if(missing != 0 || !ccw)
+		msg += SelectString(ccw, " (stack flipped back, not turned)", " (stack flipped, not turned)")
 		fovRot = missing
-		flipY = 2
+		flipY = ccw ? 2 : 1
 	elseif(turned) // not again: that would turn it back
 		msg += " (stack already in the lab frame)"
 		fovRot = 0
