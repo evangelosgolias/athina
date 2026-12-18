@@ -167,7 +167,9 @@ static Function UpdateArrowMap(string pnl)
 		[rotation, sense] = ATH_AngleLegend#WheelDirections(note(angleW))
 	endif
 	if(rotation != held || sense != heldSense)
-		angleOffset += rotation - held
+		// Back to the lab (u), then onto this map: a lab direction θ lies along rotation + θ, or rotation - θ if mirrored
+		variable u = heldSense ? angleOffset - held : held - angleOffset
+		angleOffset = sense ? rotation + u : rotation - u
 		ccw = (sense == heldSense) ? ccw : !ccw
 		SetVariable offsetV, win=$pnl, value=_NUM:angleOffset
 		CheckBox ccwC, win=$pnl, value=ccw
@@ -183,7 +185,7 @@ static Function UpdateArrowMap(string pnl)
 		sprintf info, "%d arrows in %d blocks of %d x %d pixels", n, floor(DimSize(angleW, 0)/block) * floor(DimSize(angleW, 1)/block), block, block
 		if(GrepString(note(angleW), "FuncFit#XMLD|sin\\(2\\*\\(x \\+ K2")) // its values are not the Néel axis
 			info += "\rOld XMLD map: fit the stack again."
-		elseif((rotation != 0 || !sense) && !WaveRefsEqual(angleW, imgW) && !GrepString(note(imgW), "(?i)flipped|" + ksATH_FoVRotKey))
+		elseif((rotation != 0 || !sense) && WaveExists(imgW) && !WaveRefsEqual(angleW, imgW) && !GrepString(note(imgW), "(?i)flipped|" + ksATH_FoVRotKey))
 			info += "\rThe map is flipped: is the image, too?" // an image of the camera has the same size
 		endif
 	elseif(n == 0)
@@ -195,7 +197,7 @@ static Function UpdateArrowMap(string pnl)
 
 	string settings
 	sprintf settings, "period=%g;block=%g;threshold=%g;byUniformity=%g;scale=%g;red=%g;green=%g;blue=%g;thick=%g;", period, block, threshold, byUniformity, scale, red, green, blue, thick
-	settings += "angleOffset=" + num2str(angleOffset - rotation) + ";ccw=" + num2str(ccw == sense) + ";" // as for a map in the lab
+	settings += "angleOffset=" + num2str(sense ? angleOffset - rotation : rotation - angleOffset) + ";ccw=" + num2str(ccw == sense) + ";" // as for a map in the lab
 	string/G $PackageVar("settings") = settings
 	return 0
 End
@@ -297,10 +299,12 @@ static Function DrawArrowMap(string win, WAVE angleW, variable period, variable 
 		return 0
 	endif
 
-	// Centers, in the image's scaling, and directions; right and up on the screen follow the axes'
-	// direction (the vertical axis of an image is usually reversed). Lengths are in axis units.
+	// Centers, in the image's scaling, and directions. The directions are on the image as athina shows it
+	// (column 0 at the left, row 0 at the top), not on the screen: right is along the columns and up
+	// against the rows, so the arrows stay on the image however the graph shows it (axes reversed or not,
+	// negative scaling), as ATH_AngleLegend#ScreenDirections turns the wheel. Lengths are in axis units.
 	variable nBx = floor(DimSize(imgW, 0)/block), stepX = DimDelta(imgW, 0), stepY = DimDelta(imgW, 1)
-	variable rightX = sign(maxX - minX), upY = sign(maxY - minY)
+	variable rightX = sign(stepX), upY = -sign(stepY)
 	variable full = scale * block * min(abs(stepX), abs(stepY)) // a full arrow
 	variable nHeads = (period == 180) ? 2 : 1
 	variable headShare = (period == 180) ? 0.5 : 0.8 // of a short arrow, so that its heads fit

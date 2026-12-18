@@ -66,7 +66,7 @@ static Function MakeAngleColorLegend()
 	variable rotation = 0, ccw = 1
 	if(strlen(imgName))
 		WAVE imgW = ImageNameToWaveRef(win, imgName)
-		[rotation, ccw] = WheelDirections(note(imgW))
+		[rotation, ccw] = ScreenDirections(win, imgW)
 	endif
 	variable sense = ccw ? 1 : 2 // popup item
 
@@ -93,7 +93,7 @@ static Function MakeAngleColorLegend()
 	Prompt tableName, "Color table", popup, tables
 	Prompt first, "First value (deg)"
 	Prompt last, "Last value (deg); last - first is one turn of the wheel"
-	Prompt rotation, "Colorwheel rotation (deg)" + SelectString(rotation != 0 || !ccw, "", ", set by the map's note")
+	Prompt rotation, "Colorwheel rotation (deg)" + SelectString(rotation != 0 || !ccw, "", ", set by the map and its display")
 	Prompt sense, "Rotation of positive angles", popup, "anti-clockwise;clockwise"
 	Prompt radius, "Radius (points)"
 	Prompt x0, "x of the center (points), NaN for default"
@@ -329,12 +329,27 @@ static Function [variable rotation, variable ccw] WheelDirections(string noteStr
 	return [numtype(rotation) ? 0 : rotation, ccw]
 End
 
-/// @function WheelRotation
-/// @brief The rotation of WheelDirections alone.
-static Function WheelRotation(string noteStr)
-	variable rotation, ccw
-	[rotation, ccw] = WheelDirections(noteStr)
-	return rotation
+/// @function ScreenDirections
+/// @brief WheelDirections as a graph shows the image: how the lab's directions lie on the screen.
+/// @details WheelDirections gives the directions on the image as athina shows it (NewImage: column 0 at the
+/// left, row 0 at the top). A horizontal axis that runs to the left, a vertical axis that runs up (as with
+/// Display and AppendImage) or a negative scaling mirrors the picture on the screen, and the wheel with it.
+/// The arrows need none of this: they are drawn along the image (ATH_ArrowMap#DrawArrowMap).
+/// @param win Graph that shows the image.
+/// @param w The image.
+/// @returns rotation in degrees and ccw (1 or 0), on the screen.
+static Function [variable rotation, variable ccw] ScreenDirections(string win, WAVE w)
+	[rotation, ccw] = WheelDirections(note(w))
+	string axisX, axisY
+	variable minX, maxX, minY, maxY
+	[axisX, minX, maxX, axisY, minY, maxY] = ATH_Graph#GetAxesRange(grfName = win)
+	if(!strlen(axisX))
+		return [rotation, ccw]
+	endif
+	variable pRight = sign(DimDelta(w, 0)) * sign(maxX - minX) // 1: columns run to the right
+	variable qDown = -sign(DimDelta(w, 1)) * sign(maxY - minY) // 1: rows run down (GetAxis: V_min > V_max if reversed)
+	rotation = round(1000 * atan2(qDown * sin(rotation*pi/180), pRight * cos(rotation*pi/180)) * 180/pi) / 1000
+	return [rotation, (pRight * qDown > 0) ? ccw : !ccw] // one mirror reverses the sense, two turn by 180
 End
 
 /// @function DirectionValue

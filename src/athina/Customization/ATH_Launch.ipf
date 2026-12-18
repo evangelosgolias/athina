@@ -2050,7 +2050,8 @@ End
 /// doesn't need the turn: by default a copy, <stack>_flipped, is only flipped, without interpolation or empty
 /// corners. The map holds lab angles, which lie turned by -FoVRot on this image. The line
 /// ATH_FovRotForColorWheel=<FoVRot> in the notes of the copy and its maps says so, and the color wheel and the
-/// arrows turn instead (ATH_AngleLegend#WheelRotation).
+/// arrows turn instead (ATH_AngleLegend#WheelDirections). A copy that stays mirrored (flipped back, and no
+/// flip asked) gets a "Flipped" line after the tag, so that the wheel stays mirrored too.
 /// With "FoVRot turns the image" the copy, <stack>_lab, is turned too. The stack itself stays as it is.
 /// @param grfName (optional) Name of the graph window; the top graph by default.
 /// @returns Zero, or 1 if it isn't a stack of at least three layers.
@@ -2093,7 +2094,7 @@ static Function XMLDMapFit([string grfName])
 	endif
 	WAVE wFit = wRef
 	missing = (turns == 1) ? fovRot : 0 // the turn this image won't get
-	if(flipY == 1 || missing != fovRot || missing != -ATH_AngleLegend#WheelRotation(note(wRef)))
+	if(flipY == 1 || missing != fovRot || WheelTagOff(note(wRef), missing, fovRot))
 		string newNameStr = CreateDataObjectName(GetDataFolderDFR(), NameOfWave(wRef) + SelectString(missing != 0, "_lab", "_flipped"), 1, 0, 1)
 		Duplicate wRef, $newNameStr /WAVE=wNew
 		if(missing == 0)
@@ -2102,8 +2103,11 @@ static Function XMLDMapFit([string grfName])
 			ATH_ImgOp#FlipColsAllLayers(wNew)
 			Note wNew, "Flipped  y-axis (rows)"
 		endif
-		if(missing != -ATH_AngleLegend#WheelRotation(note(wNew))) // for the color wheel and the arrows
-			Note wNew, ksATH_FoVRotKey + "=" + num2str(missing)
+		if(WheelTagOff(note(wNew), missing, fovRot)) // for the color wheel and the arrows
+			variable rotation
+			[rotation, ccw] = ATH_AngleLegend#WheelDirections(note(wNew))
+			// A copy that is still mirrored keeps a "Flipped" line after the tag, or the wheel would lose it
+			Note wNew, ksATH_FoVRotKey + "=" + num2str(ccw ? missing : 2*fovRot - missing) + SelectString(ccw, "\rFlipped y-axis (rows)", "")
 		endif
 		print SelectString(missing != 0, "Stack in the lab frame: ", "Stack flipped, not turned by FoVRot: ") + GetWavesDataFolder(wNew, 2)
 		WAVE wFit = wNew
@@ -2130,6 +2134,21 @@ static Function/S OrientationNote(WAVE w)
 		endif
 	endif
 	return noteStr
+End
+
+/// @function WheelTagOff
+/// @brief 1 if an image of the XMLD fit needs a new ATH_FovRotForColorWheel line: its note doesn't give the
+///        rotation the dialog's answers do.
+/// @details The answers give rotation -missing; after an odd number of flips (mirrored) the rotation is the
+/// FoVRot of the dialog itself, plus the turn the image got (fovRot - missing): 2*fovRot - missing.
+/// @param noteStr Note of the image.
+/// @param missing The turn by FoVRot that the image doesn't get.
+/// @param fovRot FoVRot of the dialog.
+static Function WheelTagOff(string noteStr, variable missing, variable fovRot)
+	variable rotation, ccw
+	[rotation, ccw] = ATH_AngleLegend#WheelDirections(noteStr)
+	variable d = (ccw ? -missing : 2*fovRot - missing) - rotation
+	return abs(d - 360*round(d/360)) > 1e-3
 End
 
 static Function InteractiveXMLDFitInpection([string grfName])
