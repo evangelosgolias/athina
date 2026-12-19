@@ -954,7 +954,7 @@ static Function/DF TestCore(WAVE w3d, WAVE energies, variable preFirst, variable
 	Make/FREE/D/N=(1 + nStability) fitReplicateIDs = p, wcssMins, wcssMaxs, fitIterations
 	WAVE allLabels = FitReplicates(pop, nClasses, fitReplicateIDs, wcssMins, wcssMaxs, fitIterations, nSample)
 	variable finalIterations = abs(fitIterations[0])
-	printf "Sample fit: WCSS %.7g to %.7g over 5 restarts; k-means on all pixels converged after %d iteration(s)\r", wcssMins[0], wcssMaxs[0], finalIterations
+	printf "Sample fit: WCSS %.7g to %.7g over 5 restarts; k-means on all pixels %s after %d iteration(s)\r", wcssMins[0], wcssMaxs[0], SelectString(fitIterations[0] > 0, "had NOT converged", "converged"), finalIterations
 	Make/FREE/D/N=(nClustered) fitLabels = allLabels[p][0]
 	variable nFinal = nClasses
 	if (WaveMin(fitLabels) < 0 || WaveMax(fitLabels) > nFinal - 1)

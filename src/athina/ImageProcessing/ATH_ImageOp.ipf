@@ -1155,7 +1155,6 @@ static Function PixelateImage(WAVE wRef, variable nx, variable ny, [variable i16
 	SetScale/P x, DimOffset(wRef,0) + 0.5*(nx-1)*DimDelta(wRef,0), DimDelta(wRef,0)*nx,saveDF:$wnameStr
 	SetScale/P y, DimOffset(wRef,1) + 0.5*(ny-1)*DimDelta(wRef,1), DimDelta(wRef,1)*ny,saveDF:$wnameStr
 	Note saveDF:$wnameStr, noteStr
-	Note saveDF:$wnameStr, note(wRef)	
 	return 0
 End
 
@@ -1207,7 +1206,6 @@ static Function PixelateImageStack(WAVE wRef, variable nx, variable ny, variable
 		SetScale/P z, DimOffset(wRef,2), DimDelta(wRef,2),saveDF:$wnameStr // Keep the scale as is.
 	endif
 	Note saveDF:$wnameStr, noteStr
-	Note saveDF:$wnameStr, note(wRef)
 	return 0
 End
 
