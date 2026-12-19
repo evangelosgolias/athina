@@ -154,7 +154,11 @@ static Function FitXMLDMap(WAVE wRef, [variable firstAngle, variable angleStep, 
 		return 1
 	endif
 	DFREF dfr = GetDataFolderDFR() // the maps are written here
-	string mapNameStr = CreateDataObjectName(dfr, NameOfWave(wRef) + "_map", 1, 0, 1)
+	string baseNameStr = NameOfWave(wRef) + "_map", mapNameStr = CreateDataObjectName(dfr, baseNameStr, 1, 0, 1)
+	variable i // _offset or _amplitude left from a deleted map: take the next number free for all three
+	for(i = 0; WaveExists($(mapNameStr + "_offset")) || WaveExists($(mapNameStr + "_amplitude")); i += 1)
+		mapNameStr = SelectString(WaveExists($(baseNameStr + num2istr(i))), baseNameStr + num2istr(i), mapNameStr)
+	endfor
 
 	// Design matrix: one row per angle, columns 1, sin(2x), cos(2x)
 	Make/FREE/D/N=(layers) xScale = firstAngleRad + p * angleStepRad
@@ -269,6 +273,11 @@ static Function InteractiveXMLDFitInspection(WAVE wRef,[variable firstAngle, var
 	else
 		winNameStr = WinName(0, 1, 1)
 	endif
+	string plotNameStr = GetUserData(winNameStr, "", "MyiplotWin")
+	if(!cmpstr(GetUserData(winNameStr, "", "MyiCursorWin"), winNameStr) && WinType(plotNameStr) == 1) // already open
+		DoWindow/F $plotNameStr
+		return 0
+	endif
 	string imgNameTopGraphStr = ATH_Graph#TopImageName(grfName=winNameStr)
 	variable nrows = DimSize(wRef, 0)
 	variable ncols = DimSize(wRef, 1)
@@ -280,7 +289,8 @@ static Function InteractiveXMLDFitInspection(WAVE wRef,[variable firstAngle, var
 	variable midY = 0.5 * (V_min + V_max)	
 	Cursor/W=$winNameStr/I/C=(65535,65535,0)/S=1/N=1 J $imgNameTopGraphStr midX, midY
 	// Make folder in database
-	DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF("root:Packages:ATH_DataFolder:iCursorAction:" + imgNameTopGraphStr) // Root folder here
+	string dfrStr = "root:Packages:ATH_DataFolder:iCursorAction:" + winNameStr // one per window: two maps can have the same name
+	DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF(dfrStr) // Root folder here
 	// Store globals
 	string/G dfr:gATH_wRefPath = GetWavesDataFolder(wRef, 2)
 	string sourceStr
@@ -291,7 +301,7 @@ static Function InteractiveXMLDFitInspection(WAVE wRef,[variable firstAngle, var
 	// Hook and metadata
 	SetWindow $winNameStr, hook(MyiCursorActionHook) = ATH_MagDom#iCursorUsingCallbackHookFunction // Set the hook
 	SetWindow $winNameStr, userdata(MyiCursorWin) = winNameStr
-	SetWindow $winNameStr, userdata(ATH_iCursorDFR) = "root:Packages:ATH_DataFolder:iCursorAction:" + imgNameTopGraphStr
+	SetWindow $winNameStr, userdata(ATH_iCursorDFR) = dfrStr
 	Display/N=$(winNameStr + "_iFitPlot")/K=1	
 	SetWindow $(winNameStr + "_iFitPlot"), userdata(ParentImageWindow) = winNameStr
 	SetWindow $(winNameStr + "_iFitPlot"), hook(fitFunctionGraph) = ATH_MagDom#FitFunctionGraph		
@@ -330,8 +340,7 @@ End
 ///
 static Function iCursorUsingCallbackHookFunction(STRUCT WMWinHookStruct &s)
 	variable hookResult = 0
-	string imgNameTopGraphStr = StringFromList(0, ImageNameList(s.WinName, ";"),";")
-	DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF("root:Packages:ATH_DataFolder:iCursorAction:" + imgNameTopGraphStr)
+	DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF(GetUserData(s.winName, "", "ATH_iCursorDFR"))
 	string plotNameStr = GetUserData(s.winName, "", "MyiplotWin")
 	SVAR/Z/SDFR=dfr gATH_wRefPath, gATH_wSrcPath
 	switch(s.eventCode)
@@ -344,7 +353,7 @@ static Function iCursorUsingCallbackHookFunction(STRUCT WMWinHookStruct &s)
 				WAVE/Z wRef = $gATH_wRefPath
 				WAVE/Z wSrc = $gATH_wSrcPath
 				if(WaveExists(wRef) && WaveExists(wSrc)) // the source stack may have been renamed or killed
-					CursorCallBack(wSrc, wRef, s.pointNumber, s.ypointNumber) // Function using row, column
+					CursorCallBack(s.winName, wSrc, wRef, s.pointNumber, s.ypointNumber) // Function using row, column
 				endif
 			endif
 			//hookResult = 1
@@ -358,18 +367,18 @@ End
 /// @details
 /// Extracts the beam profile at `(p0, q0)`, reconstructs the fitted angular dependence
 /// from the stored fit maps, and redraws the inspection plot.
+/// @param winNameStr String Window with the map, where the cursor moved.
 /// @param wSrc Wave Source 3D XMLD image stack.
 /// @param wRef Wave Phase map returned by `FitXMLDMap`.
 /// @param p0 Variable Row index of the selected pixel.
 /// @param q0 Variable Column index of the selected pixel.
 /// @returns Variable Returns 0 on completion.
 ///
-static Function CursorCallBack(WAVE wSrc, WAVE wRef, variable p0, variable q0)
+static Function CursorCallBack(string winNameStr, WAVE wSrc, WAVE wRef, variable p0, variable q0)
 	
-	DFREF dfr = $GetUserData("", "", "ATH_iCursorDFR")
+	DFREF dfr = $GetUserData(winNameStr, "", "ATH_iCursorDFR")
 	DFREF wdfr = GetWavesDataFolderDFR(wRef)
-	string winNameStr = GetUserData("", "", "MyiCursorWin")
-	string plotNameStr = GetUserData("", "", "MyiplotWin")
+	string plotNameStr = GetUserData(winNameStr, "", "MyiplotWin")
 	NVAR/SDFR=dfr gATH_firstAngleRad, gATH_angleStepRad
 	
 	MatrixOP/O dfr:cursorBeamProfile = beam(wSrc, p0, q0)

@@ -2064,7 +2064,7 @@ static Function XMLDMapFit([string grfName])
 		return 1
 	endif
 	string msg = "Fit XM(N)L map", noteStr = OrientationNote(wRef)
-	variable firstAngle = -90, anglestep = 15, contrast = 1, flipY = 1, turns = 1
+	variable firstAngle = -90, anglestep = 30, contrast = 1, flipY = 1, turns = 1
 	variable fovRot = NumberByKey("FOVRot(deg)", note(wRef), ":", "\n")
 	if(numtype(fovRot)) // stacks have no FOVRot(deg) in the note: start with the last answer
 		fovRot = NumVarOrDefault("root:Packages:ATH_DataFolder:gATH_FoVRot", 0)
@@ -2151,6 +2151,20 @@ static Function WheelTagOff(string noteStr, variable missing, variable fovRot)
 	return abs(d - 360*round(d/360)) > 1e-3
 End
 
+/// @function SameImageSizeQ
+/// @brief 1 if two images or stacks have the same rows and columns.
+static Function SameImageSizeQ(WAVE w1, WAVE w2)
+	return DimSize(w1, 0) == DimSize(w2, 0) && DimSize(w1, 1) == DimSize(w2, 1)
+End
+
+/// @function InteractiveXMLDFitInpection
+/// @brief Check the XMLD map of the top graph and start its interactive inspection.
+/// @details
+/// The map must lie as its source stack does, by size and by their notes (ATH_AngleLegend#WheelDirections):
+/// the inspection reads the stack and the _offset and _amplitude maps at the map's pixels. A change made with
+/// Igor's own commands is seen only if it changes the size or has its line in the note.
+/// @param grfName (optional) Name of the graph window; the top graph by default.
+/// @returns Zero; 1 if the top image is a stack; -1 if the map can't be inspected.
 static Function InteractiveXMLDFitInpection([string grfName])
 	
 	grfName = SelectString(ParamIsDefault(grfName) ? 0: 1, WinName(0, 1, 1), grfName)
@@ -2181,6 +2195,16 @@ static Function InteractiveXMLDFitInpection([string grfName])
 	WAVE/Z/SDFR=wdfr wAmp = $(NameOfWave(wRef) + "_amplitude")
 	if(!WaveExists(wSrc) || WaveDims(wSrc) != 3 || !WaveExists(wOff) || !WaveExists(wAmp))
 		print "Cannot find the source stack or the _offset/_amplitude maps of " + GetWavesDataFolder(wRef,2)
+		return -1
+	endif
+	// A map flipped or turned after the fit no longer has its pixels where the stack has them
+	variable mapRot, mapCcw, srcRot, srcCcw
+	[mapRot, mapCcw] = ATH_AngleLegend#WheelDirections(noteStr)
+	[srcRot, srcCcw] = ATH_AngleLegend#WheelDirections(note(wSrc))
+	variable d = mapRot - srcRot
+	d = abs(d - 360*round(d/360)) // 0.01 deg below: the notes round the angles
+	if(d > 0.01 || mapCcw != srcCcw || !SameImageSizeQ(wRef, wSrc) || !SameImageSizeQ(wRef, wOff) || !SameImageSizeQ(wRef, wAmp))
+		print NameOfWave(wRef) + " and its stack " + NameOfWave(wSrc) + " don't lie the same way: one was flipped or turned after the fit. Inspect the map as it was fitted."
 		return -1
 	endif
 	//Launch here

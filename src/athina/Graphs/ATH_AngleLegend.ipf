@@ -296,7 +296,8 @@ End
 /// @details A lab angle a lies along rotation + a on the image, or along rotation - a if not ccw.
 /// The note's starting point: ATH_FovRotForColorWheel=<FoVRot>, written by XM(N)LD map fitting on an image
 /// flipped as in the lab but not turned (rotation -FoVRot), or else the model line of a map fitted in the lab
-/// frame (rotation 0). Every later line of the note that says "Flipped" mirrors the directions, and every
+/// frame (rotation 0). Every later line of the note that starts with "Flipped", or holds the rotation
+/// panel's "[Flipped y-axis", mirrors the directions, and every
 /// "rotated by θ" turns them; athina flips before it turns.
 /// @param noteStr Note of the image.
 /// @returns rotation in degrees (-180...180) and ccw (1 or 0); 0 and 1 for an image without such a note.
@@ -316,7 +317,7 @@ static Function [variable rotation, variable ccw] WheelDirections(string noteStr
 	variable i, at, n = ItemsInList(later, "\n")
 	for(i = 1; i < n; i += 1) // the lines after the starting point
 		line = StringFromList(i, later, "\n")
-		if(strsearch(line, "Flipped", 0) >= 0)
+		if(GrepString(line, "^\\s*Flipped|\\[Flipped y-axis")) // not in the path that the rotation panel writes
 			rotation = -rotation
 			ccw = !ccw
 		endif

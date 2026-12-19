@@ -69,7 +69,8 @@ static Function MainMenu()
 			DFREF iDFR = ppzDFR:$(GetIndexedObjNameDFR(ppzDFR, 4, i))
 			SVAR/Z/SDFR=iDFR gATH_ImagePathname, gATH_WindowNameStr
 			if(SVAR_Exists(gATH_ImagePathname) && SVAR_Exists(gATH_WindowNameStr))
-				if(!cmpstr(gATH_ImagePathname, GetWavesDataFolder(w3dRef, 2)) && WinType("ATH_ImagePlaneZProf_" + gATH_WindowNameStr))
+				WAVE/Z wOpen = ProfiledStack(iDFR) // the stack may have been renamed
+				if(WaveExists(wOpen) && WaveRefsEqual(wOpen, w3dRef) && WinType("ATH_ImagePlaneZProf_" + gATH_WindowNameStr))
 					print "A plane profile of " + NameOfWave(w3dRef) + " is already open (" + gATH_WindowNameStr + ")."
 					return -1
 				endif
@@ -85,6 +86,7 @@ static Function MainMenu()
 		Cursor/I/C=(65535,0,0,65535)/S=1/P/N=1 G $imgNameTopGraphStr round(0.9 * nrows/2), round(1.1 * ncols/2)
 		Cursor/I/C=(65535,0,0,65535)/S=1/P/N=1 H $imgNameTopGraphStr round(1.1 * nrows/2), round(0.9 * ncols/2)
 		InitialiseGraph(dfr)
+		DrawMarkedLines(winNameStr, 0, 1, 0, 1) // lines of an earlier profile: the stack is in pixels now
 		SetWindow $winNameStr, hook(MyImagePlaneProfileZHook) = ATH_PlaneZProfile#CursorHookFunction // Set the hook
 		SetWindow $winNameStr userdata(ATH_LinkedWinImagePPZ) = "ATH_ImagePlaneZProf_" + winNameStr // Name of the plot we will make, used to communicate the
 		SetWindow $winNameStr userdata(ATH_rootdfrStr) = GetDataFolder(1, dfr)
@@ -265,6 +267,53 @@ static Function CreatePanel(DFREF dfr)
 	return 0
 End
 
+/// @function ProfiledStack
+/// @brief The stack of a plane profile, also after it was renamed or moved to another data folder.
+/// @details
+/// If nothing is at the stored path, the stack is the image of the source graph, which follows the wave. It
+/// must have the layers of the profiled stack and the pixel scaling of the open tool. Its path is stored.
+/// @param dfr Data folder of the plane profile.
+/// @returns The stack, or a null reference if it is not found.
+static Function/WAVE ProfiledStack(DFREF dfr)
+	SVAR/SDFR=dfr gATH_ImagePathname, gATH_ImageNameStr, gATH_WindowNameStr
+	NVAR/SDFR=dfr gATH_nLayers
+	WAVE/Z w3dRef = $gATH_ImagePathname
+	if(WaveExists(w3dRef))
+		return w3dRef
+	endif
+	if(WinType(gATH_WindowNameStr) != 1)
+		return $""
+	endif
+	WAVE/Z wImg = ImageNameToWaveRef(gATH_WindowNameStr, StringFromList(0, ImageNameList(gATH_WindowNameStr, ";")))
+	if(!WaveExists(wImg))
+		return $""
+	endif
+	if(DimSize(wImg, 2) != gATH_nLayers || DimDelta(wImg, 0) != 1 || DimDelta(wImg, 1) != 1 || DimDelta(wImg, 2) != 1)
+		return $""
+	endif
+	gATH_ImagePathname = GetWavesDataFolder(wImg, 2)
+	gATH_ImageNameStr = NameOfWave(wImg)
+	return wImg
+End
+
+/// @function RestoreStackScale
+/// @brief Give the stack the scaling back that it had before the plane profile was opened.
+/// @param dfr Data folder of the plane profile.
+/// @returns Zero, or 1 if the stack is not found: its scaling is printed instead.
+static Function RestoreStackScale(DFREF dfr)
+	NVAR/SDFR=dfr gATH_x0, gATH_dx, gATH_y0, gATH_dy, gATH_z0, gATH_dz
+	WAVE/Z w3dRef = ProfiledStack(dfr)
+	if(!WaveExists(w3dRef))
+		SVAR/SDFR=dfr gATH_ImagePathname
+		printf "Plane profile: %s not found, its scaling is not restored. Offset, step: x %.10g, %.10g; y %.10g, %.10g; z %.10g, %.10g\r", gATH_ImagePathname, gATH_x0, gATH_dx, gATH_y0, gATH_dy, gATH_z0, gATH_dz
+		return 1
+	endif
+	SetScale/P x, gATH_x0, gATH_dx, w3dRef
+	SetScale/P y, gATH_y0, gATH_dy, w3dRef
+	SetScale/P z, gATH_z0, gATH_dz, w3dRef
+	return 0
+End
+
 /// @function ExtractProfile
 /// @brief Extract the plane through the cursors G and H, averaged over the profile width.
 /// @details
@@ -291,11 +340,10 @@ End
 /// @param dfr Data folder of the plane profile.
 /// @returns Zero if M_ExtractedSurface was updated, 1 if there is nothing to extract (e.g. G and H overlap).
 static Function ExtractProfile(DFREF dfr)
-	SVAR/SDFR=dfr gATH_ImagePathname
 	NVAR/SDFR=dfr gATH_C1x, gATH_C1y, gATH_C2x, gATH_C2y, gATH_nLayers
 	NVAR/SDFR=dfr gATH_Nx, gATH_Ny, gATH_OverrideNx, gATH_OverrideNy
 	NVAR/SDFR=dfr gATH_dx, gATH_dy, gATH_Xfactor, gATH_Ystart, gATH_Yend
-	WAVE/Z w3dRef = $gATH_ImagePathname
+	WAVE/Z w3dRef = ProfiledStack(dfr)
 	variable normGH = sqrt((gATH_C2x - gATH_C1x)^2 + (gATH_C2y - gATH_C1y)^2) // in pixels
 	if(!WaveExists(w3dRef) || !(normGH > 0)) // also true for NaN
 		return 1
@@ -449,8 +497,6 @@ static Function CursorHookFunction(STRUCT WMWinHookStruct &s)
 	/// Window hook function
 	/// The line profile is drawn from G to H
 	DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF(GetUserData(s.winName, "", "ATH_rootdfrStr"))
-	SVAR/Z ImagePathname = dfr:gATH_ImagePathname
-	WAVE/Z w3dRef = $ImagePathname
 	NVAR/Z C1x = dfr:gATH_C1x
 	NVAR/Z C1y = dfr:gATH_C1y
 	NVAR/Z C2x = dfr:gATH_C2x
@@ -466,16 +512,7 @@ static Function CursorHookFunction(STRUCT WMWinHookStruct &s)
 	string PlaneProfileWin = GetUserData(s.winName, "", "ATH_LinkedWinImagePPZ")
 	switch(s.eventCode)
 		case 2: // Kill the window
-			// Restore original wave scaling
-			NVAR/SDFR=dfr gATH_x0
-			NVAR/SDFR=dfr gATH_dx
-			NVAR/SDFR=dfr gATH_y0
-			NVAR/SDFR=dfr gATH_dy
-			NVAR/SDFR=dfr gATH_z0
-			NVAR/SDFR=dfr gATH_dz
-			SetScale/P x, gATH_x0, gATH_dx, w3dRef
-			SetScale/P y, gATH_y0, gATH_dy, w3dRef
-			SetScale/P z, gATH_z0, gATH_dz, w3dRef
+			RestoreStackScale(dfr)
 			// Kill window and folder
 			KillWindow/Z $PlaneProfileWin
 			KillDataFolder/Z dfr
@@ -549,19 +586,12 @@ static Function GraphHookFunction(STRUCT WMWinHookStruct &s)
 			SetWindow $parentGraphWin userdata(ATH_LinkedWinImagePPZ) = ""
 			Cursor/W=$parentGraphWin/K G
 			Cursor/W=$parentGraphWin/K H			
-			SetDrawLayer/W=$parentGraphWin ProgFront
-			DrawAction/W=$parentGraphWin delete
-			SVAR/Z ImagePathname = dfr:gATH_ImagePathname
-			WAVE/Z w3dRef = $ImagePathname				
-			NVAR/SDFR=dfr gATH_x0
-			NVAR/SDFR=dfr gATH_dx
-			NVAR/SDFR=dfr gATH_y0
-			NVAR/SDFR=dfr gATH_dy
-			NVAR/SDFR=dfr gATH_z0
-			NVAR/SDFR=dfr gATH_dz
-			SetScale/P x, gATH_x0, gATH_dx, w3dRef
-			SetScale/P y, gATH_y0, gATH_dy, w3dRef
-			SetScale/P z, gATH_z0, gATH_dz, w3dRef
+			DrawAction/W=$parentGraphWin/L=ProgFront delete
+			SetDrawLayer/W=$parentGraphWin UserFront
+			if(!RestoreStackScale(dfr)) // the marked lines follow the scaling
+				NVAR/SDFR=dfr gATH_x0, gATH_dx, gATH_y0, gATH_dy
+				DrawMarkedLines(parentGraphWin, gATH_x0, gATH_dx, gATH_y0, gATH_dy)
+			endif
 			Execute/P/Q "KillDataFolder/Z " + GetUserData(s.winName, "", "ATH_rootdfrStr")
 			break
 	endswitch
@@ -603,15 +633,12 @@ static Function SaveProfileButton(STRUCT WMButtonAction &B_Struct): ButtonContro
 					SetAxis/W=$saveImageStr top 0, (DimSize(M_ExtractedSurface, 0) - 1) * DimDelta(M_ExtractedSurface, 0)
 				endif
 				Execute/P/Q "ModifyGraph/W=$\""+saveImageStr+"\" width=0,height=0"
-				colorcnt += 1
 			endif
 
 			if(MarkLinesSwitch)
-				if(!PlotSwitch)
-					[red, green, blue] = ATH_Graph#GetColor(colorcnt)
-					colorcnt += 1
-				endif
-				DrawLineUserFront(WindowNameStr,C1x, C1y, C2x, C2y, red, green, blue) // Draw on UserFront and return to ProgFront
+				[red, green, blue] = ATH_Graph#GetColor(colorcnt)
+				colorcnt += 1
+				MarkLine(WindowNameStr, C1x, C1y, C2x, C2y, red, green, blue)
 			endif
 			// Same corners as in ExtractProfile. The command needs the stack in pixel scaling.
 			variable xFar = C1x + FarCorner(C2x - C1x, Nx), yFar = C1y + FarCorner(C2y - C1y, Nx)
@@ -660,7 +687,8 @@ static Function SetScaleButton(STRUCT WMButtonAction &B_Struct): ButtonControl
 			if(V_flag) // User cancelled
 				return -1
 			endif
-			// Change Y only if a value was edited: a stack with decreasing energy keeps its direction.
+			// Change Y only if a value was edited. A stack with decreasing energy keeps its direction.
+			variable isDecreasing = Ystart > Yend
 			// The tolerance covers the rounding of the numbers shown in the dialog.
 			variable tol = 1e-5 * max(abs(yTop), abs(yBottom))
 			if(abs(Ystart_l - yTop) > tol || abs(Yend_l - yBottom) > tol)
@@ -668,8 +696,8 @@ static Function SetScaleButton(STRUCT WMButtonAction &B_Struct): ButtonControl
 					Ystart = 0
 					Yend = nLayers - 1
 				else
-					Ystart = min(Ystart_l, Yend_l)
-					Yend = max(Ystart_l, Yend_l)
+					Ystart = isDecreasing ? max(Ystart_l, Yend_l) : min(Ystart_l, Yend_l)
+					Yend = isDecreasing ? min(Ystart_l, Yend_l) : max(Ystart_l, Yend_l)
 				endif
 			endif
 			Xfactor = (Xscale > 0) ? Xscale/normGH : 1
@@ -734,6 +762,9 @@ static Function OverrideNx(STRUCT WMCheckboxAction& cb) : CheckBoxControl
 			OverrideNx = 0
 			break
 	endswitch
+	if(cb.eventCode == 2) // mouse up, not while the window closes
+		ExtractProfile(dfr) // unticked: back to the default number of samples
+	endif
 	return 0
 End
 
@@ -753,6 +784,9 @@ static Function OverrideNy(STRUCT WMCheckboxAction& cb) : CheckBoxControl
 			OverrideNy = 0
 			break
 	endswitch
+	if(cb.eventCode == 2) // mouse up, not while the window closes
+		ExtractProfile(dfr) // unticked: back to the default number of samples
+	endif
 	return 0
 End
 
@@ -806,22 +840,59 @@ static Function SetVariableNy(STRUCT WMSetVariableAction& sv) : SetVariableContr
 	return 0
 End
 
-/// @function DrawLineUserFront
-/// @brief Draw line user front.
-/// @param winNameStr Win name str.
-/// @param x0 First x coordinate or range bound.
-/// @param y0 First y coordinate or range bound.
-/// @param x1 Second x coordinate or range bound.
-/// @param y1 Second y coordinate or range bound.
-/// @param red Red-channel value or wave.
-/// @param green Green-channel value or wave.
-/// @param blue Blue-channel value or wave.
+/// @function MarkLine
+/// @brief Mark the line of a saved profile on the source image.
+/// @details
+/// The line is kept in pixels in the window's userdata, for DrawMarkedLines.
+/// @param winNameStr Name of the window with the source image.
+/// @param x0, y0, x1, y1 Ends of the line in pixels.
+/// @param red, green, blue Color of the line, 0 to 65535.
 /// @returns Zero after completing the operation.
-static Function DrawLineUserFront(string winNameStr, variable x0, variable y0, variable x1, variable y1, variable red, variable green, variable blue)
-	SetDrawLayer/W=$winNameStr UserFront 
+static Function MarkLine(string winNameStr, variable x0, variable y0, variable x1, variable y1, variable red, variable green, variable blue)
+	string list = GetUserData(winNameStr, "", "ATH_PPZLines"), item
+	sprintf item, "%.10g,%.10g,%.10g,%.10g,%d,%d,%d;", x0, y0, x1, y1, red, green, blue
+	DrawLineUserFront(winNameStr, "ATH_PPZLine" + num2istr(ItemsInList(list)), x0, y0, x1, y1, red, green, blue)
+	SetWindow $winNameStr, userdata(ATH_PPZLines) = list + item
+	return 0
+End
+
+/// @function DrawMarkedLines
+/// @brief Draw the marked lines again for another scaling of the source image.
+/// @details
+/// The lines are drawn in axis units. The stack has pixel scaling while the tool is open and its own scaling
+/// otherwise, so the lines are converted when the tool opens and closes. A line deleted by hand stays deleted.
+/// @param winNameStr Name of the window with the source image.
+/// @param offX, stepX, offY, stepY Scaling of the image: offset and step of x and y.
+/// @returns Zero after completing the operation.
+static Function DrawMarkedLines(string winNameStr, variable offX, variable stepX, variable offY, variable stepY)
+	string list = GetUserData(winNameStr, "", "ATH_PPZLines"), groupStr
+	variable i, n = ItemsInList(list)
+	for(i = 0; i < n; i += 1)
+		groupStr = "ATH_PPZLine" + num2istr(i)
+		DrawAction/W=$winNameStr/L=UserFront getgroup=$groupStr
+		if(!V_flag)
+			continue
+		endif
+		DrawAction/W=$winNameStr/L=UserFront delete=V_startPos, V_endPos
+		Make/FREE/D/N=7 lineW = str2num(StringFromList(p, StringFromList(i, list), ","))
+		DrawLineUserFront(winNameStr, groupStr, offX + lineW[0]*stepX, offY + lineW[1]*stepY, offX + lineW[2]*stepX, offY + lineW[3]*stepY, lineW[4], lineW[5], lineW[6])
+	endfor
+	return 0
+End
+
+/// @function DrawLineUserFront
+/// @brief Draw a dashed line as a named group on the UserFront layer, which stays the active layer.
+/// @param winNameStr Name of the window.
+/// @param groupStr Name of the group.
+/// @param x0, y0, x1, y1 Ends of the line in units of the top and left axes.
+/// @param red, green, blue Color of the line, 0 to 65535.
+/// @returns Zero after completing the operation.
+static Function DrawLineUserFront(string winNameStr, string groupStr, variable x0, variable y0, variable x1, variable y1, variable red, variable green, variable blue)
+	SetDrawLayer/W=$winNameStr UserFront
+	SetDrawEnv/W=$winNameStr gstart, gname=$groupStr
 	SetDrawEnv/W=$winNameStr linefgc = (red, green, blue), fillpat = 0, linethick = 1, dash= 2, xcoord= top, ycoord= left
 	DrawLine/W=$winNameStr x0, y0, x1, y1
-	SetDrawLayer/W=$winNameStr ProgFront
+	SetDrawEnv/W=$winNameStr gstop
 	return 0
 End
 
