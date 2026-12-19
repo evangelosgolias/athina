@@ -39,7 +39,8 @@
 /// at selected image positions.
 ///
 /// ### Frames: camera, flipped, lab
-/// - **Camera image**: the images as the microscope saves them (a raw stack).
+/// - **Camera image**: the images as the microscope saves them (a raw stack). A direction a of the lab lies
+///   along FoVRot - a on it: it is a mirror image of the sample as seen from the light.
 /// - **Lab image**: the sample as seen from the light. It is the camera image with top and bottom swapped
 ///   (Flip y-axis, ImageTransform flipCols) and then turned by FoVRot, counter-clockwise as seen.
 /// - **Flipped image**: the camera image with top and bottom swapped, but not turned. It is the lab image
@@ -51,26 +52,27 @@
 /// Every pixel's signal I(x) is fitted with K0 + K1*cos(2*(x - K2)), by exact linear least squares (FitXMLDMap).
 /// K2 is the Neel axis, a lab angle in (-90, 90] deg; K1 >= 0. With "smallest" (the signal is smallest with the
 /// light along the axis) the model is K0 - K1*cos(...); the sign is an input, it can't be fitted (90 deg apart).
-/// A pixel's values don't depend on how the image lies: K2 is the same lab angle on a flipped or a lab image.
+/// A pixel's values don't depend on how the image lies: K2 is the same lab angle on a camera, flipped or lab image.
 /// Only where the pixel is, and so in which direction K2 points on screen, depends on it.
 /// The maps: <stack>_map (K2, deg), <stack>_map_offset (K0), <stack>_map_amplitude (K1). Their note holds
 /// "Source: <stack>", the model and "firstAngle=..., angleStep=..."; XM(N)LD interactive map inspection reads them.
 /// Pixels whose beam equals that of the four corners in every layer (the empty corners of a turned stack) are NaN.
 ///
 /// ### XM(N)LD map fitting (ATH_Launch#XMLDMapFit)
-/// The dialog asks for the first angle, the angle step, FoVRot (FOVRot(deg) of the note, or the last answer),
-/// Flip y-axis (yes for a camera stack) and "FoVRot turns the":
-/// - **color wheel and arrows** (default): the copy <stack>_flipped is only flipped, without interpolation or
-///   empty corners. Its note, and that of its maps, gets the tag ATH_FovRotForColorWheel=<FoVRot>
-///   (ksATH_FoVRotKey). The map holds lab angles, which lie turned by -FoVRot on this image: the color wheel
-///   and the arrow map read the tag and start turned by -FoVRot.
-/// - **image**: the copy <stack>_lab is flipped and turned by FoVRot (bilinear interpolation, empty corners).
-///   The map's directions on screen are the lab angles themselves: wheel and arrows upright, no tag.
-/// With FoVRot 0 there is nothing to turn: both give <stack>_lab, or fit the stack itself if it needs no flip.
-/// The stack itself is never changed.
-/// The dialog starts from what the stack's note says: a stack rotated before ("rotated by", also in the
-/// note of w1 for an XMC(L)D stack) starts as in the lab (FoVRot 0, no flip); a <stack>_flipped starts with
-/// its tag's FoVRot and no flip, and one flipped back since with the flip again.
+/// The dialog asks for the first angle, the angle step, FoVRot (FOVRot(deg) of the note, or the last answer)
+/// and how to fit the stack:
+/// - **as it is** (default): no copy and no interpolation, and the map lies on the raw images. The notes of the
+///   stack and of its maps get the tag ATH_FovRotForColorWheel=<FoVRot> (ksATH_FoVRotKey) and, for a mirrored
+///   stack such as a camera stack, the line "Flipped y-axis (rows)". The color wheel and the arrow map read
+///   them: for a camera stack they start at FoVRot, with the angles clockwise.
+/// - **flipped and turned to the lab**: the copy <stack>_lab is flipped if mirrored and turned by FoVRot
+///   (bilinear interpolation, empty corners). The map's directions on screen are the lab angles themselves:
+///   wheel and arrows upright.
+/// A stack is taken as a camera stack unless its note, or that of w1 for an XMC(L)D stack, has the tag or says
+/// "rotated by". With the tag the dialog starts with the FoVRot that is missing, a mirrored stack is flipped for
+/// the lab and a flipped one is not; turned without a tag it counts as in the lab (FoVRot 0).
+/// For a stack flipped outside athina, but not turned, write the tag before the fit:
+///   Note w, "ATH_FovRotForColorWheel=<FoVRot>"
 ///
 /// ### Color wheel and arrows (ATH_AngleLegend, ATH_ArrowMap)
 /// A lab angle a lies along rotation + a on the image, or rotation - a after an odd number of flips (values
@@ -86,8 +88,8 @@
 /// ### Turning a fitted map
 /// The values stay the lab angles, but turning a map interpolates them: along edges where the axis jumps
 /// between +90 and -90 deg the pixels get wrong values (around 0), and the new corners are filled with 0,
-/// which looks like data at 0 deg. To have a map in the lab frame, fit <stack>_flipped again with
-/// "FoVRot turns the image" instead. Rotate image from metadata turns an image with the tag by the missing
+/// which looks like data at 0 deg. To have a map in the lab frame, fit the stack again, "flipped and turned to
+/// the lab", instead. Rotate image from metadata turns an image with the tag by the missing
 /// FoVRot (flipping it first if mirrored); a map without the tag has no FOVRot(deg), so it asks for one and
 /// flips and turns like a camera image.
 ///
@@ -137,10 +139,10 @@ static Function FitXMLDMap(WAVE wRef, [variable firstAngle, variable angleStep, 
 	///
 	/// Update 08.12.2026: exact linear least squares replaces the FuncFit fit, which left about 11 % of
 	/// pixels at a wrong phase (single starting phase and the K1 > 1e-3 limit).
-	/// φ is a lab angle, as the light's angles are. On a stack in the lab frame it is the direction on the map,
-	/// counter-clockwise from the right. XM(N)LD map fitting (ATH_Launch#XMLDMapFit) flips the stack as in the lab
-	/// and by default leaves out the turn by FoVRot: then the direction on the map is φ - FoVRot. The stack's note
-	/// says so, and the maps' notes repeat it for the color wheel and the arrows.
+	/// φ is a lab angle, as the light's angles are, whatever way the images lie. On a stack in the lab frame it is
+	/// the direction on the map, counter-clockwise from the right; on a camera stack that direction is FoVRot - φ.
+	/// The stack's note says how it lies (ATH_Launch#XMLDMapFit), and the maps' notes repeat it for the color
+	/// wheel and the arrows.
 	///
 	/// Update 12.12.2026: cosine instead of sine, so that φ is the Néel axis itself. It is a lab angle, as the
 	/// light's x: anticlockwise with the sample seen from the light. The maps of the former fit, sin(2(x + φ)),

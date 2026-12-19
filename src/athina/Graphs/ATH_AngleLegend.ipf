@@ -20,9 +20,10 @@
 // sides, as an axis (θ and θ + 180) should; for 0...360 it appears once.
 //
 // So the map must hold directions on the image. XMLD maps hold lab angles, as the light's angles
-// are. XM(N)LD map fitting leaves the turn of the image by FoVRot to the wheel: the map's note
-// says so, and the wheel starts turned by -FoVRot. Or it turns the stack to the lab frame before
-// the fit, and the wheel starts upright. A map turned or flipped later says so in its note too:
+// are. XM(N)LD map fitting takes the stack as it is: on a camera image a lab angle a lies along
+// FoVRot - a, the map's note says so, and the wheel starts mirrored (values clockwise) and turned
+// by FoVRot. Or the fit first flips and turns a copy of the stack to the lab frame, and the wheel
+// starts upright. A map turned or flipped later says so in its note too:
 // the wheel follows, mirrored (values clockwise) after an odd number of flips (WheelDirections).
 //
 // Colors
@@ -294,9 +295,9 @@ End
 /// @function WheelDirections
 /// @brief How the lab's directions lie on an image, from its note: the color wheel and the arrows that suit it.
 /// @details A lab angle a lies along rotation + a on the image, or along rotation - a if not ccw.
-/// The note's starting point: ATH_FovRotForColorWheel=<FoVRot>, written by XM(N)LD map fitting on an image
-/// flipped as in the lab but not turned (rotation -FoVRot), or else the model line of a map fitted in the lab
-/// frame (rotation 0). Every later line of the note that starts with "Flipped", or holds the rotation
+/// The note's starting point: ATH_FovRotForColorWheel=<FoVRot>, written by XM(N)LD map fitting, for an image
+/// flipped as in the lab but not turned (rotation -FoVRot; a camera image has a "Flipped" line after it), or
+/// else the model line of a map fitted in the lab frame (rotation 0). Every later line of the note that starts with "Flipped", or holds the rotation
 /// panel's "[Flipped y-axis", mirrors the directions, and every
 /// "rotated by θ" turns them; athina flips before it turns.
 /// @param noteStr Note of the image.

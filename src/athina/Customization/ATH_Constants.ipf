@@ -8,7 +8,7 @@
 strconstant ksATHBackupWaveExtention = "_undo"
 
 // Wave notes
-strconstant ksATH_FoVRotKey = "ATH_FovRotForColorWheel" // "=<FoVRot>": flipped as in the lab, but not turned by FoVRot
+strconstant ksATH_FoVRotKey = "ATH_FovRotForColorWheel" // "=<FoVRot>": the turn by FoVRot is missing; with a "Flipped" line after it the flip, too
 
 // Drawing
 constant kATH_ScaleBarRelFactorRed = 0.51 // relative values of x-axis above which the bar is red

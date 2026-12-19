@@ -2044,15 +2044,14 @@ static Function SmoothWave([string grfName])
 End
 
 /// @function XMLDMapFit
-/// @brief Ask for the settings, flip the stack of the top graph as in the lab and fit its XMLD map.
+/// @brief Ask for the settings and fit the XMLD map of the stack of the top graph.
 /// @details
-/// The light angles are lab angles. Flipped and turned by FoVRot the stack lies as in the lab, but the fit
-/// doesn't need the turn: by default a copy, <stack>_flipped, is only flipped, without interpolation or empty
-/// corners. The map holds lab angles, which lie turned by -FoVRot on this image. The line
-/// ATH_FovRotForColorWheel=<FoVRot> in the notes of the copy and its maps says so, and the color wheel and the
-/// arrows turn instead (ATH_AngleLegend#WheelDirections). A copy that stays mirrored (flipped back, and no
-/// flip asked) gets a "Flipped" line after the tag, so that the wheel stays mirrored too.
-/// With "FoVRot turns the image" the copy, <stack>_lab, is turned too. The stack itself stays as it is.
+/// The fit gives lab angles, as the light's angles are, whatever way the image lies. By default the stack is
+/// fitted as it is: no copy, no interpolation, and the map lies on the raw images. On a camera image a lab
+/// angle a lies along FoVRot - a, so the color wheel and the arrows are mirrored and turned instead
+/// (ATH_AngleLegend#WheelDirections). The lines ATH_FovRotForColorWheel=<FoVRot> and "Flipped y-axis (rows)" in
+/// the notes of the stack and its maps say so; nothing else of the stack changes.
+/// With "flipped and turned to the lab" a copy, <stack>_lab, is brought to the lab first: wheel and arrows upright.
 /// @param grfName (optional) Name of the graph window; the top graph by default.
 /// @returns Zero, or 1 if it isn't a stack of at least three layers.
 static Function XMLDMapFit([string grfName])
@@ -2064,55 +2063,40 @@ static Function XMLDMapFit([string grfName])
 		return 1
 	endif
 	string msg = "Fit XM(N)L map", noteStr = OrientationNote(wRef)
-	variable firstAngle = -90, anglestep = 30, contrast = 1, flipY = 1, turns = 1
-	variable fovRot = NumberByKey("FOVRot(deg)", note(wRef), ":", "\n")
-	if(numtype(fovRot)) // stacks have no FOVRot(deg) in the note: start with the last answer
-		fovRot = NumVarOrDefault("root:Packages:ATH_DataFolder:gATH_FoVRot", 0)
-	endif
-	variable missing, ccw // the turn an earlier fit left out; ccw 0: flipped back since
-	[missing, ccw] = ATH_AngleLegend#WheelDirections(noteStr)
-	missing = ccw ? -missing : missing // flipped once more, it is the rotation itself that is left
-	variable turned = (missing == 0 && ccw && GrepString(noteStr, "rotated by")) // written by every rotation in athina
-	if(missing != 0 || !ccw)
-		msg += SelectString(ccw, " (stack flipped back, not turned)", " (stack flipped, not turned)")
-		fovRot = missing
-		flipY = ccw ? 2 : 1
-	elseif(turned) // not again: that would turn it back
-		msg += " (stack already in the lab frame)"
-		fovRot = 0
-		flipY = 2
+	variable firstAngle = -90, anglestep = 30, contrast = 1, toLab = 1, rotation, ccw, fovRot
+	[rotation, ccw] = ATH_AngleLegend#WheelDirections(noteStr)
+	variable isCamera = !GrepString(noteStr, "rotated by|" + ksATH_FoVRotKey) // neither turned nor fitted before
+	if(isCamera)
+		ccw = 0 // seen mirrored
+		fovRot = NumberByKey("FOVRot(deg)", note(wRef), ":", "\n")
+		if(numtype(fovRot)) // stacks have no FOVRot(deg) in the note: start with the last answer
+			fovRot = NumVarOrDefault("root:Packages:ATH_DataFolder:gATH_FoVRot", 0)
+		endif
+	else
+		fovRot = ccw ? -rotation : rotation // the turn that is missing to the lab
+		msg += SelectString(ccw, " (mirrored stack)", SelectString(fovRot != 0, " (stack already in the lab frame)", " (flipped stack, not turned)"))
 	endif
 	Prompt firstAngle, "First angle in stack (deg)"
 	Prompt anglestep, "Angle step (deg)"
 	Prompt fovRot, "FoVRot (deg)"
-	Prompt flipY, "Flip y-axis", popup, "yes;no"
-	Prompt turns, "FoVRot turns the", popup, "color wheel and arrows;image"
+	Prompt toLab, "Fit the stack", popup, "as it is;flipped and turned to the lab"
 	Prompt contrast, "Signal with the light along the Neel axis", popup, "largest;smallest"
-	DoPrompt msg, firstAngle, anglestep, fovRot, flipY, turns, contrast
+	DoPrompt msg, firstAngle, anglestep, fovRot, toLab, contrast
 	if(V_flag || numtype(fovRot))
 		return 0
 	endif
 	WAVE wFit = wRef
-	missing = (turns == 1) ? fovRot : 0 // the turn this image won't get
-	if(flipY == 1 || missing != fovRot || WheelTagOff(note(wRef), missing, fovRot))
-		string newNameStr = CreateDataObjectName(GetDataFolderDFR(), NameOfWave(wRef) + SelectString(missing != 0, "_lab", "_flipped"), 1, 0, 1)
+	if(toLab == 2 && (fovRot != 0 || !ccw))
+		string newNameStr = CreateDataObjectName(GetDataFolderDFR(), NameOfWave(wRef) + "_lab", 1, 0, 1)
 		Duplicate wRef, $newNameStr /WAVE=wNew
-		if(missing == 0)
-			ATH_ImgOp#ImageRotateAndScale(wNew, fovRot, flipY = (flipY == 1))
-		elseif(flipY == 1)
-			ATH_ImgOp#FlipColsAllLayers(wNew)
-			Note wNew, "Flipped  y-axis (rows)"
-		endif
-		if(WheelTagOff(note(wNew), missing, fovRot)) // for the color wheel and the arrows
-			variable rotation
-			[rotation, ccw] = ATH_AngleLegend#WheelDirections(note(wNew))
-			// A copy that is still mirrored keeps a "Flipped" line after the tag, or the wheel would lose it
-			Note wNew, ksATH_FoVRotKey + "=" + num2str(ccw ? missing : 2*fovRot - missing) + SelectString(ccw, "\rFlipped y-axis (rows)", "")
-		endif
-		print SelectString(missing != 0, "Stack in the lab frame: ", "Stack flipped, not turned by FoVRot: ") + GetWavesDataFolder(wNew, 2)
+		ATH_ImgOp#ImageRotateAndScale(wNew, fovRot, flipY = !ccw)
+		SetOrientation(wNew, 0, 1)
+		print "Stack in the lab frame: " + GetWavesDataFolder(wNew, 2)
 		WAVE wFit = wNew
+	else
+		SetOrientation(wRef, fovRot, ccw)
 	endif
-	if(!turned)
+	if(isCamera || fovRot != 0)
 		DFREF dfr = ATH_DFR#CreateDataFolderGetDFREF("root:Packages:ATH_DataFolder")
 		variable/G dfr:gATH_FoVRot = fovRot
 	endif
@@ -2136,19 +2120,18 @@ static Function/S OrientationNote(WAVE w)
 	return noteStr
 End
 
-/// @function WheelTagOff
-/// @brief 1 if an image of the XMLD fit needs a new ATH_FovRotForColorWheel line: its note doesn't give the
-///        rotation the dialog's answers do.
-/// @details The answers give rotation -missing; after an odd number of flips (mirrored) the rotation is the
-/// FoVRot of the dialog itself, plus the turn the image got (fovRot - missing): 2*fovRot - missing.
-/// @param noteStr Note of the image.
-/// @param missing The turn by FoVRot that the image doesn't get.
-/// @param fovRot FoVRot of the dialog.
-static Function WheelTagOff(string noteStr, variable missing, variable fovRot)
-	variable rotation, ccw
-	[rotation, ccw] = ATH_AngleLegend#WheelDirections(noteStr)
-	variable d = (ccw ? -missing : 2*fovRot - missing) - rotation
-	return abs(d - 360*round(d/360)) > 1e-3
+/// @function SetOrientation
+/// @brief Write in the note of a stack how it lies, for the color wheel and the arrows, unless it says so already.
+/// @param w Image stack.
+/// @param fovRot The turn that is missing to the lab, after a flip if mirrored.
+/// @param ccw 0 if the stack is mirrored, as a camera image; 1 if not.
+static Function SetOrientation(WAVE w, variable fovRot, variable ccw)
+	variable rotation, noteCcw
+	[rotation, noteCcw] = ATH_AngleLegend#WheelDirections(note(w))
+	variable d = (ccw ? -fovRot : fovRot) - rotation
+	if(noteCcw != ccw || abs(d - 360*round(d/360)) > 1e-3)
+		Note w, ksATH_FoVRotKey + "=" + num2str(fovRot, "%.10g") + SelectString(ccw, "\rFlipped y-axis (rows)", "")
+	endif
 End
 
 /// @function SameImageSizeQ
