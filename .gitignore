@@ -5,3 +5,6 @@ local_dev/
 
 doc/build
 .venv
+
+# local-only material (backups, experimental procedures); not part of the repository
+src/misc/
